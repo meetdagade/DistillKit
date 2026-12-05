@@ -1,0 +1,17 @@
+{
+  "provider": "custom_http",
+  "base_url": "https://example.com/v1/generate",
+  "method": "POST",
+  "headers": {
+    "Authorization": "Bearer ${API_KEY}"
+  },
+  "request_mapping": {
+    "model": "{{model}}",
+    "prompt": "{{prompt}}",
+    "temperature": "{{temperature}}",
+    "max_tokens": "{{max_tokens}}"
+  },
+  "response_mapping": {
+    "answer": "data.output"
+  }
+}

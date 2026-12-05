@@ -1,0 +1,17 @@
+domain: cybersecurity
+number_of_batches: 2
+sets_per_batch: 10
+questions_per_set: 3
+provider: ollama
+model: qwen3:8b
+difficulty:
+  beginner: 30
+  intermediate: 40
+  advanced: 30
+question_types:
+  - conceptual
+  - technical
+  - scenario_based
+output:
+  - json
+  - jsonl
