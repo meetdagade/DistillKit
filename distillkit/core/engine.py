@@ -230,7 +230,7 @@ class BatchExecutionEngine:
                     ):
                         continue
 
-                    await self._execute_set(
+                    await self._execute_set_with_fallback(
                         job_id=job_id,
                         batch_id=batch_id,
                         set_id=set_id,
@@ -310,6 +310,56 @@ class BatchExecutionEngine:
             storage.write_progress(job_dir, self._build_metadata(job_id))
             return True
         return False
+
+    async def _execute_set_with_fallback(
+        self,
+        *,
+        job_id: str,
+        batch_id: str,
+        set_id: str,
+        batch_num: int,
+        set_num: int,
+        config: GenerationConfig,
+        q_gen: QuestionGenerator,
+        a_gen: AnswerGenerator,
+        semaphore: asyncio.Semaphore,
+    ) -> None:
+        """Execute a set, shifting to configured fallback_models if the active model fails."""
+        candidates = [config.model] + [
+            m for m in config.fallback_models if m and m != config.model
+        ]
+        last_exc: Exception | None = None
+        for idx, candidate_model in enumerate(candidates):
+            config.model = candidate_model
+            q_gen.config.model = candidate_model
+            a_gen.config.model = candidate_model
+            try:
+                await self._execute_set(
+                    job_id=job_id,
+                    batch_id=batch_id,
+                    set_id=set_id,
+                    batch_num=batch_num,
+                    set_num=set_num,
+                    config=config,
+                    q_gen=q_gen,
+                    a_gen=a_gen,
+                    semaphore=semaphore,
+                )
+                return
+            except Exception as exc:
+                last_exc = exc
+                if idx + 1 < len(candidates):
+                    next_model = candidates[idx + 1]
+                    self.db.add_log(
+                        job_id,
+                        "WARNING",
+                        f"Batch {batch_num}, set {set_num} failed with model "
+                        f"'{candidate_model}': {exc}. Falling back to '{next_model}'.",
+                    )
+                    continue
+                raise
+        if last_exc is not None:
+            raise last_exc
 
     async def _execute_set(
         self,

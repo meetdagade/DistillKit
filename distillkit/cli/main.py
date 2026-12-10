@@ -235,6 +235,9 @@ def generate(
     questions_per_set: int = typer.Option(10, help="Questions per set."),
     model: str = typer.Option("qwen3:8b", help="Model name."),
     provider: str = typer.Option("ollama", help="Provider name."),
+    fallback_model: list[str] | None = typer.Option(
+        None, "--fallback-model", help="Fallback model(s) to try if the primary model fails."
+    ),
     yes: bool = typer.Option(False, "--yes", "-y", help="Confirm generation without prompt."),
 ) -> None:
     """Configure and execute a synthetic dataset generation job."""
@@ -250,6 +253,7 @@ def generate(
             questions_per_set=questions_per_set,
             model=model,
             provider=provider,
+            fallback_models=fallback_model or [],
         )
 
     console.print(cfg.preview_summary())

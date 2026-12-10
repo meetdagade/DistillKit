@@ -116,6 +116,7 @@ class GenerationConfig(BaseModel):
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
     # Optional future extension: separate teacher model (defaults to same model)
     teacher_model: str | None = None
+    fallback_models: list[str] = Field(default_factory=list)
 
     @field_validator("domain")
     @classmethod
