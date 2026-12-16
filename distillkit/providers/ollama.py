@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any
 
@@ -109,11 +110,12 @@ class OllamaProvider(BaseModelProvider):
             raise ModelUnavailableError(
                 f"Model {model_name!r} is not available in Ollama. Pull it first with confirmation."
             )
+        keep_alive = self.config.keep_alive if self.config.keep_alive is not None else "10m"
         try:
             async with self._client() as client:
                 resp = await client.post(
                     "/api/chat",
-                    json={"model": model_name, "messages": [], "keep_alive": "10m"},
+                    json={"model": model_name, "messages": [], "keep_alive": keep_alive},
                 )
                 resp.raise_for_status()
         except httpx.HTTPError as exc:
@@ -131,6 +133,10 @@ class OllamaProvider(BaseModelProvider):
         except httpx.HTTPError:
             # Unload is best-effort
             pass
+
+    @staticmethod
+    def _clean_content(text: str) -> str:
+        return re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.IGNORECASE).strip()
 
     async def generate(
         self,
@@ -152,6 +158,12 @@ class OllamaProvider(BaseModelProvider):
                 "num_ctx": context_length,
             },
         }
+        keep_alive = kwargs.get("keep_alive", self.config.keep_alive)
+        if keep_alive is not None:
+            payload["keep_alive"] = keep_alive
+        think = kwargs.get("think", self.config.think)
+        if think is not None:
+            payload["think"] = bool(think)
         if kwargs.get("json_mode"):
             payload["format"] = "json"
 
@@ -166,8 +178,12 @@ class OllamaProvider(BaseModelProvider):
                         )
                     resp.raise_for_status()
                     data = resp.json()
-                    content = data.get("message", {}).get("content", "")
+                    msg = data.get("message", {})
+                    content = self._clean_content(msg.get("content", ""))
                     duration = time.perf_counter() - start
+                    meta: dict[str, Any] = {"done_reason": data.get("done_reason")}
+                    if msg.get("thinking"):
+                        meta["thinking_present"] = True
                     return ProviderResult(
                         content=content,
                         model=model_name,
@@ -175,7 +191,7 @@ class OllamaProvider(BaseModelProvider):
                         duration_seconds=duration,
                         prompt_tokens=data.get("prompt_eval_count"),
                         completion_tokens=data.get("eval_count"),
-                        raw_metadata={"done_reason": data.get("done_reason")},
+                        raw_metadata=meta,
                     )
 
                 chunks: list[str] = []
@@ -197,7 +213,7 @@ class OllamaProvider(BaseModelProvider):
                             last_meta = obj
                 duration = time.perf_counter() - start
                 return ProviderResult(
-                    content="".join(chunks),
+                    content=self._clean_content("".join(chunks)),
                     model=model_name,
                     provider=self.name,
                     duration_seconds=duration,

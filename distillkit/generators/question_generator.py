@@ -48,6 +48,13 @@ def build_question_prompt(
         "\n".join(f"- {q}" for q in previous_questions) if previous_questions else "None"
     )
     context_block = f"\nSOURCE CONTEXT:\n{source_context}\n" if source_context else ""
+    source_req = (
+        "\n11. Ground every question strictly in the SOURCE CONTEXT and set "
+        '"source_reference" to the exact source identifier (e.g., CVE ID) from SOURCE CONTEXT.'
+        if source_context
+        else ""
+    )
+    source_ref_schema = ',\n      "source_reference": "..."' if source_context else ""
 
     return (
         f"DOMAIN:\n{config.domain}\n\n"
@@ -71,7 +78,8 @@ def build_question_prompt(
         "7. Do not provide answers.\n"
         "8. Return structured JSON only.\n"
         "9. Include a stable question ID.\n"
-        "10. Include question type and difficulty.\n\n"
+        "10. Include question type and difficulty."
+        f"{source_req}\n\n"
         "Return:\n\n"
         "{\n"
         '  "questions": [\n'
@@ -79,7 +87,7 @@ def build_question_prompt(
         '      "question_id": "...",\n'
         '      "question": "...",\n'
         '      "type": "...",\n'
-        '      "difficulty": "..."\n'
+        f'      "difficulty": "..."{source_ref_schema}\n'
         "    }\n"
         "  ]\n"
         "}"
@@ -100,14 +108,16 @@ class QuestionGenerator:
         self.deduplicator = deduplicator or QuestionDeduplicator(
             similarity_threshold=config.execution.similarity_threshold,
             enable_similarity=config.execution.enable_similarity_dedup,
+            similarity_window_size=config.execution.similarity_window_size,
         )
         self.total_duration_seconds: float = 0.0
         self.retry_count: int = 0
 
     def _make_stable_id(self, batch_number: int, set_number: int, index_in_set: int) -> str:
         prefix = self.config.domain_slug()[:8] or "ds"
+        effective_batch = batch_number + self.config.batch_number_offset
         global_idx = (
-            (batch_number - 1) * self.config.sets_per_batch * self.config.questions_per_set
+            (effective_batch - 1) * self.config.sets_per_batch * self.config.questions_per_set
             + (set_number - 1) * self.config.questions_per_set
             + index_in_set
         )
@@ -156,6 +166,11 @@ class QuestionGenerator:
                 raw_obj = extract_json_object(result.content)
                 parsed = QuestionBatchResponse.model_validate(raw_obj)
             except (ModelGenerationError, ValueError, ValidationError) as exc:
+                if isinstance(exc, ModelGenerationError) and (
+                    exc.details.get("retryable") is False
+                    or exc.details.get("error_code") == "daily_quota_exhausted"
+                ):
+                    raise
                 last_error = str(exc)
                 self.retry_count += 1
                 if attempt < max_attempts:

@@ -236,3 +236,67 @@ async def test_pause_resume_and_retry_failed(tmp_path: Path) -> None:
     final_job = engine.db.get_job("resume01")
     assert final_job is not None
     assert final_job["status"] == JobStatus.COMPLETED.value
+
+
+async def test_single_set_question_validation_error_does_not_abort_job(tmp_path: Path) -> None:
+    settings = AppSettings(
+        data_dir=tmp_path / ".distillkit",
+        output_directory=tmp_path / "generated_datasets",
+    )
+    engine = BatchExecutionEngine(settings)
+    cfg = GenerationConfig(
+        domain="CISA KEV",
+        number_of_batches=1,
+        sets_per_batch=3,
+        questions_per_set=2,
+        model="qwen3:8b",
+        output_directory=str(settings.output_directory),
+        execution=ExecutionConfig(
+            max_retries=0,
+            retry_delay_seconds=0.0,
+            enable_similarity_dedup=False,
+            max_question_regeneration_attempts=2,
+        ),
+    )
+    engine.create_job(cfg, job_id="qfail01")
+
+    class _FailSecondSetProvider(DeterministicMockProvider):
+        async def generate(
+            self,
+            *,
+            model_name: str,
+            messages: list[dict[str, str]],
+            temperature: float = 0.7,
+            max_tokens: int = 2048,
+            json_mode: bool = False,
+        ) -> ProviderResult:
+            user_text = messages[-1]["content"]
+            if "QUESTION COUNT:" in user_text and "SET:\n2\n" in user_text:
+                return ProviderResult(
+                    content="not valid json at all",
+                    model=model_name,
+                    provider=self.name,
+                    duration_seconds=0.01,
+                )
+            return await super().generate(
+                model_name=model_name,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                json_mode=json_mode,
+            )
+
+    meta = await engine.run_job("qfail01", provider=_FailSecondSetProvider())
+    assert meta.status == JobStatus.COMPLETED_WITH_ERRORS
+    assert meta.completed_questions == 4  # sets 1 and 3 succeeded (2 questions each)
+
+    batch_id = engine.db.get_batches("qfail01")[0]["batch_id"]
+    sets = {s["set_number"]: s["status"] for s in engine.db.get_sets_for_batch(batch_id)}
+    assert sets[1] == "COMPLETED"
+    assert sets[2] == "FAILED"
+    assert sets[3] == "COMPLETED"
+
+    logs = engine.db.get_logs("qfail01", limit=50)
+    assert any(
+        log["level"] == "ERROR" and "Set 2" in log["message"] for log in logs
+    )

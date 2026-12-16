@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -31,6 +32,8 @@ def build_answer_prompt(
 ) -> str:
     """Build the structured answer-generation prompt for a single question."""
     extra_rules: list[str] = []
+    if config.custom_instructions:
+        extra_rules.append(f"Additional instructions: {config.custom_instructions}")
     if config.language and config.language.lower() != "english":
         extra_rules.append(f"Write the answer in {config.language}.")
     if config.expected_answer_length:
@@ -60,7 +63,7 @@ def build_answer_prompt(
         "5. Include technical detail appropriate to the difficulty.\n"
         "6. Do not invent references, experimental results or facts.\n"
         "7. If you cannot answer confidently, explicitly state uncertainty.\n"
-        "8. Return the answer as structured JSON.\n"
+        '8. Return the answer as structured JSON with "answer" as a single Markdown/plain-text string (not a nested JSON object or array).\n'
         f"{extra_block}\n\n"
         "Return:\n\n"
         "{\n"
@@ -69,6 +72,28 @@ def build_answer_prompt(
         '  "status": "completed"\n'
         "}"
     )
+
+
+def _flatten_structured_answer(value: Any, *, _depth: int = 0) -> str:
+    """Convert a structured dict/list answer from small local models into readable Markdown."""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        lines: list[str] = []
+        for k, v in value.items():
+            label = str(k).replace("_", " ").strip().title()
+            rendered = _flatten_structured_answer(v, _depth=_depth + 1)
+            if not rendered:
+                continue
+            if "\n" in rendered:
+                lines.append(f"**{label}:**\n{rendered}")
+            else:
+                lines.append(f"**{label}:** {rendered}")
+        return "\n\n".join(lines) if _depth == 0 else "\n".join(f"- {line}" for line in lines)
+    if isinstance(value, list):
+        items = [_flatten_structured_answer(item, _depth=_depth + 1) for item in value]
+        return "\n".join(f"- {item}" for item in items if item)
+    return "" if value is None else str(value).strip()
 
 
 class AnswerGenerator:
@@ -114,6 +139,8 @@ class AnswerGenerator:
                 )
                 self.total_duration_seconds += result.duration_seconds
                 raw_obj = extract_json_object(result.content)
+                if isinstance(raw_obj.get("answer"), (dict, list)):
+                    raw_obj["answer"] = _flatten_structured_answer(raw_obj["answer"])
                 parsed = GeneratedAnswer.model_validate(raw_obj)
 
                 if parsed.question_id != question.question_id:
@@ -139,6 +166,11 @@ class AnswerGenerator:
                     source_reference=question.source_reference,
                 )
             except (ModelGenerationError, AnswerValidationError, ValueError, ValidationError) as exc:
+                if isinstance(exc, ModelGenerationError) and (
+                    exc.details.get("retryable") is False
+                    or exc.details.get("error_code") == "daily_quota_exhausted"
+                ):
+                    raise
                 last_error = str(exc)
                 if attempt < max_attempts:
                     self.retry_count += 1

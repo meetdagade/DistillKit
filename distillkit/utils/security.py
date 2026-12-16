@@ -10,11 +10,29 @@ from urllib.parse import urlparse
 
 from distillkit.core.exceptions import SecurityError
 
-_SECRET_PATTERNS = [
-    re.compile(r"(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE),
-    re.compile(r"(sk-[A-Za-z0-9]{12,})"),
-    re.compile(r"(hf_[A-Za-z0-9]{12,})"),
-    re.compile(r"([\"']?(?:api_key|apikey|token|secret|password|authorization)[\"']?\s*[:=]\s*[\"']?)([^\"'\s,}]+)", re.IGNORECASE),
+_SECRET_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"(sk-or-[A-Za-z0-9_-]{12,})"), "[REDACTED]"),
+    (re.compile(r"(nvapi-[A-Za-z0-9_-]{12,})"), "[REDACTED]"),
+    (re.compile(r"(sk-[A-Za-z0-9_-]{12,})"), "[REDACTED]"),
+    (re.compile(r"(hf_[A-Za-z0-9]{12,})"), "[REDACTED]"),
+    (re.compile(r"(gsk_[A-Za-z0-9]{12,})"), "[REDACTED]"),
+    (re.compile(r"(AIza[A-Za-z0-9_-]{12,})"), "[REDACTED]"),
+    (re.compile(r"(AQ\.[A-Za-z0-9._-]{12,})"), "[REDACTED]"),
+    # Z.ai / Zhipu dot-separated API keys (e.g. 32-hex.16-alnum) without matching hostnames
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9._-])((?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{16,}\.[A-Za-z0-9_-]{8,})(?![A-Za-z0-9._-])"
+        ),
+        "[REDACTED]",
+    ),
+    (
+        re.compile(
+            r"([\"']?(?:api_key|apikey|x-goog-api-key|token|secret|password|authorization)[\"']?\s*[:=]\s*[\"']?)([^\"'\s,}]+)",
+            re.IGNORECASE,
+        ),
+        r"\1[REDACTED]",
+    ),
 ]
 
 
@@ -27,10 +45,8 @@ def redact_secrets(text: str, extra_secrets: list[str] | None = None) -> str:
         for secret in extra_secrets:
             if secret and len(secret) >= 4:
                 result = result.replace(secret, "[REDACTED]")
-    result = _SECRET_PATTERNS[0].sub(r"\1[REDACTED]", result)
-    result = _SECRET_PATTERNS[1].sub("[REDACTED]", result)
-    result = _SECRET_PATTERNS[2].sub("[REDACTED]", result)
-    result = _SECRET_PATTERNS[3].sub(r"\1[REDACTED]", result)
+    for pattern, repl in _SECRET_PATTERNS:
+        result = pattern.sub(repl, result)
     return result
 
 

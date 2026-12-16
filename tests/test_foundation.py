@@ -97,10 +97,19 @@ def test_preview_summary_contains_required_fields() -> None:
 
 
 def test_security_redaction_and_paths(tmp_path: Path) -> None:
-    raw = "Authorization: Bearer sk-abc1234567890xyz api_key=my_secret_value"
+    raw = (
+        "Authorization: Bearer sk-abc1234567890xyz api_key=my_secret_value "
+        "nvidia=nvapi-AbCdEf1234567890xyz openrouter=sk-or-v1-1234567890abcdef "
+        "zai=0123456789abcdef0123456789abcdef.AbCdEf1234567890 "
+        "url=https://generativelanguage.googleapis.com/v1beta"
+    )
     redacted = redact_secrets(raw, extra_secrets=["my_secret_value"])
     assert "sk-abc1234567890xyz" not in redacted
     assert "my_secret_value" not in redacted
+    assert "nvapi-AbCdEf1234567890xyz" not in redacted
+    assert "sk-or-v1-1234567890abcdef" not in redacted
+    assert "0123456789abcdef0123456789abcdef.AbCdEf1234567890" not in redacted
+    assert "generativelanguage.googleapis.com" in redacted
     assert "[REDACTED]" in redacted
 
     safe = safe_resolve_path(tmp_path, "cybersecurity", "job_1")

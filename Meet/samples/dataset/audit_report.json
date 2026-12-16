@@ -1,0 +1,67 @@
+{
+  "validation": {
+    "total_records": 23460,
+    "valid_records": 23460,
+    "invalid_records": 0,
+    "duplicate_ids": 0,
+    "duplicate_questions": 0,
+    "issues": [
+      {
+        "record_id": "kev_019878",
+        "rule": "valid_difficulty",
+        "severity": "warning",
+        "message": "Unexpected difficulty value 'easy'."
+      },
+      {
+        "record_id": "kev_019879",
+        "rule": "valid_difficulty",
+        "severity": "warning",
+        "message": "Unexpected difficulty value 'medium'."
+      },
+      {
+        "record_id": "kev_019880",
+        "rule": "valid_difficulty",
+        "severity": "warning",
+        "message": "Unexpected difficulty value 'hard'."
+      },
+      {
+        "record_id": "kev_020011",
+        "rule": "valid_difficulty",
+        "severity": "warning",
+        "message": "Unexpected difficulty value 'easy'."
+      },
+      {
+        "record_id": "kev_020012",
+        "rule": "valid_difficulty",
+        "severity": "warning",
+        "message": "Unexpected difficulty value 'medium'."
+      },
+      {
+        "record_id": "kev_020013",
+        "rule": "valid_difficulty",
+        "severity": "warning",
+        "message": "Unexpected difficulty value 'hard'."
+      }
+    ],
+    "model_assisted_evaluations": [],
+    "factually_verified": false
+  },
+  "audit_flags": {
+    "think_leak": 0,
+    "short_answers_under_100_chars": 6,
+    "invented_cvss_scores_total": 10,
+    "invented_cvss_by_teacher": {
+      "allam-2-7b": 10
+    },
+    "off_kev_cve_rows_total": 191,
+    "off_kev_cve_by_teacher": {
+      "allam-2-7b": 158,
+      "Qwen/Qwen3-8B-AWQ": 12,
+      "gemini-3.5-flash-lite": 7,
+      "gemini-3.1-flash-lite-preview": 5,
+      "qwen/qwen4-35b-a3b": 5,
+      "glm-4.7-flash": 3,
+      "qwen/qwen3.8-27b": 1
+    }
+  }
+}

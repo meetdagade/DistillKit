@@ -7,6 +7,7 @@ from distillkit.core.exceptions import ConfigurationError
 from distillkit.core.models import ModelInfo
 from distillkit.providers.base import BaseModelProvider
 from distillkit.providers.custom_http import CustomHTTPProvider
+from distillkit.providers.gemini import GeminiProvider
 from distillkit.providers.huggingface import HuggingFaceProvider
 from distillkit.providers.ollama import OllamaProvider
 from distillkit.providers.openai_compat import OpenAICompatibleProvider
@@ -15,7 +16,13 @@ from distillkit.providers.openai_compat import OpenAICompatibleProvider
 class ModelRegistry:
     """Central registry for instantiating providers and discovering available models."""
 
-    SUPPORTED_PROVIDERS = ("ollama", "huggingface", "openai_compatible", "custom_http")
+    SUPPORTED_PROVIDERS = (
+        "ollama",
+        "huggingface",
+        "openai_compatible",
+        "gemini",
+        "custom_http",
+    )
 
     def __init__(self, settings: AppSettings | None = None) -> None:
         self.settings = settings or AppSettings()
@@ -35,6 +42,8 @@ class ModelRegistry:
             return OllamaProvider(cfg)
         if name == "openai_compatible":
             return OpenAICompatibleProvider(cfg)
+        if name == "gemini":
+            return GeminiProvider(cfg)
         if name == "huggingface":
             return HuggingFaceProvider(cfg)
         if name == "custom_http":

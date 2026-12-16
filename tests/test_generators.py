@@ -75,6 +75,29 @@ def test_deduplicator_exact_normalized_and_similar() -> None:
     assert is_dup3 is False
 
 
+def test_deduplicator_exact_hash_only_allows_similar_kev_questions() -> None:
+    dedup = QuestionDeduplicator(similarity_threshold=0.80, enable_similarity=False)
+    q1 = (
+        "How should an incident response team triage CVE-2024-12345 affecting "
+        "Acme Firewall OS according to the CISA KEV record?"
+    )
+    q2 = (
+        "How should an incident response team prioritize CVE-2024-12345 affecting "
+        "Acme Firewall OS for remediation under CISA KEV due dates?"
+    )
+    dedup.register(q1)
+
+    # Exact / normalized duplicate is still rejected in O(1)
+    is_exact, exact_reason = dedup.is_duplicate(q1.lower().replace("?", ""))
+    assert is_exact is True
+    assert exact_reason == "exact_or_normalized_duplicate"
+
+    # Distinct KEV question sharing CVE/vendor/product is allowed when similarity dedup is off
+    is_sim, sim_reason = dedup.is_duplicate(q2)
+    assert is_sim is False
+    assert sim_reason is None
+
+
 async def test_question_generator_regeneration_and_count() -> None:
     # First response has 1 duplicate and 1 valid; second response supplies the 2nd valid question
     resp1 = json.dumps(

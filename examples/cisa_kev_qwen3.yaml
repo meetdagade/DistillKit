@@ -1,0 +1,39 @@
+domain: "CISA Known Exploited Vulnerabilities & Incident Triage"
+number_of_batches: 1
+sets_per_batch: 2
+questions_per_set: 3
+provider: ollama
+model: qwen3:8b
+source_file: "C:/Users/Meet_Dagade/Downloads/known_exploited_vulnerabilities.csv"
+source_records_per_set: 2
+question_types:
+  - technical
+  - scenario_based
+  - analytical
+  - problem_solving
+difficulty_distribution:
+  beginner: 20
+  intermediate: 40
+  advanced: 30
+  expert: 10
+output_formats:
+  - json
+  - jsonl
+provider_config:
+  name: ollama
+  context_length: 8192
+  max_tokens: 3072
+  temperature: 0.4
+  timeout_seconds: 180.0
+execution:
+  max_concurrent_requests: 1
+  request_timeout_seconds: 180.0
+  max_retries: 3
+custom_instructions: >-
+  Create realistic vulnerability triage, root-cause (CWE), remediation, and CISA BOD 26-04
+  prioritization Q&A strictly grounded in the provided KEV SOURCE CONTEXT. Reference the exact
+  cveID, vendor/product, CWE, due date, ransomware campaign indicator, forensic triage requirement,
+  and required action from the record. Do not invent CVEs, patch version numbers, CVSS scores,
+  or facts not supported by the provided SOURCE CONTEXT; if details such as specific patch
+  versions or exploit signatures are absent, explicitly state that they are not provided in the
+  KEV record and defer to vendor instructions.

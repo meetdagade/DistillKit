@@ -18,6 +18,10 @@ from distillkit.core.models import (
     RecordStatus,
     SetStatus,
 )
+from distillkit.generators.deduplication import (
+    hash_normalized_question,
+    normalize_question_text,
+)
 from distillkit.utils.security import redact_secrets
 
 
@@ -120,6 +124,17 @@ MIGRATIONS: list[tuple[int, str]] = [
         CREATE INDEX IF NOT EXISTS idx_logs_job_id ON execution_logs(job_id);
         """,
     ),
+    (
+        2,
+        """
+        CREATE INDEX IF NOT EXISTS idx_records_job_order
+            ON records(job_id, batch_number, set_number, record_id);
+        CREATE INDEX IF NOT EXISTS idx_records_batch_order
+            ON records(batch_id, set_number, record_id);
+        CREATE INDEX IF NOT EXISTS idx_records_set_id ON records(set_id);
+        CREATE INDEX IF NOT EXISTS idx_records_batch_status ON records(batch_id, status);
+        """,
+    ),
 ]
 
 
@@ -136,7 +151,6 @@ class Database:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA journal_mode = WAL;")
         try:
             yield conn
             conn.commit()
@@ -148,6 +162,8 @@ class Database:
 
     def _init_db(self) -> None:
         with self.connection() as conn:
+            conn.execute("PRAGMA journal_mode = WAL;")
+            conn.execute("PRAGMA synchronous = NORMAL;")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -162,6 +178,16 @@ class Database:
             }
             for version, sql in MIGRATIONS:
                 if version not in applied:
+                    if version == 2:
+                        cols = {
+                            row["name"]
+                            for row in conn.execute("PRAGMA table_info(records)").fetchall()
+                        }
+                        if "q_hash" not in cols:
+                            conn.execute("ALTER TABLE records ADD COLUMN q_hash BLOB;")
+                        conn.execute(
+                            "CREATE INDEX IF NOT EXISTS idx_records_job_qhash ON records(job_id, q_hash);"
+                        )
                     conn.executescript(sql)
                     conn.execute(
                         "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
@@ -324,6 +350,47 @@ class Database:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    def get_batch_by_number(self, job_id: str, batch_number: int) -> dict[str, Any] | None:
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM batches WHERE job_id = ? AND batch_number = ?",
+                (job_id, batch_number),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def increment_counts(
+        self,
+        *,
+        job_id: str,
+        batch_id: str,
+        completed_delta: int = 0,
+        failed_delta: int = 0,
+    ) -> None:
+        """Update batch and job completed/failed counters in O(1) without scanning records."""
+        if completed_delta == 0 and failed_delta == 0:
+            return
+        now = _utc_iso()
+        with self.connection() as conn:
+            conn.execute(
+                """
+                UPDATE batches
+                SET completed_questions = MAX(0, completed_questions + ?),
+                    failed_questions = MAX(0, failed_questions + ?)
+                WHERE batch_id = ?
+                """,
+                (completed_delta, failed_delta, batch_id),
+            )
+            conn.execute(
+                """
+                UPDATE jobs
+                SET completed_questions = MAX(0, completed_questions + ?),
+                    failed_questions = MAX(0, failed_questions + ?),
+                    updated_at = ?
+                WHERE job_id = ?
+                """,
+                (completed_delta, failed_delta, now, job_id),
+            )
+
     # ---- Sets ----
 
     def upsert_set(
@@ -358,7 +425,39 @@ class Database:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    def get_incomplete_sets_for_batch(self, batch_id: str) -> list[dict[str, Any]]:
+        """Return only sets in a batch that have not yet finished (for O(1) lazy resume)."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM sets
+                WHERE batch_id = ? AND status NOT IN (?, ?)
+                ORDER BY set_number ASC
+                """,
+                (
+                    batch_id,
+                    SetStatus.COMPLETED.value,
+                    SetStatus.COMPLETED_WITH_ERRORS.value,
+                ),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_max_set_number(self, batch_id: str) -> int:
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(MAX(set_number), 0) AS max_set FROM sets WHERE batch_id = ?",
+                (batch_id,),
+            ).fetchone()
+            return int(row["max_set"] or 0)
+
     # ---- Records ----
+
+    @staticmethod
+    def _compute_q_hash(question: str) -> bytes | None:
+        norm = normalize_question_text(question)
+        if not norm:
+            return None
+        return hash_normalized_question(norm)
 
     def upsert_record(
         self,
@@ -368,20 +467,22 @@ class Database:
         batch_id: str,
         set_id: str,
     ) -> None:
+        q_hash = self._compute_q_hash(record.question)
         with self.connection() as conn:
             conn.execute(
                 """
                 INSERT INTO records (
                     record_id, job_id, batch_id, set_id, batch_number, set_number,
                     question, answer, difficulty, question_type, teacher_model,
-                    status, retry_count, error_message, source_reference, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    status, retry_count, error_message, source_reference, created_at, q_hash
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(record_id) DO UPDATE SET
                     answer = excluded.answer,
                     status = excluded.status,
                     retry_count = excluded.retry_count,
                     error_message = excluded.error_message,
-                    teacher_model = excluded.teacher_model
+                    teacher_model = excluded.teacher_model,
+                    q_hash = excluded.q_hash
                 """,
                 (
                     record.id,
@@ -400,17 +501,107 @@ class Database:
                     record.error_message,
                     record.source_reference,
                     record.created_at.isoformat(),
+                    q_hash,
                 ),
             )
 
-    def get_records(
+    def upsert_records_batch(
+        self,
+        *,
+        records: list[DatasetRecord],
+        job_id: str,
+        batch_id: str,
+        set_id: str,
+    ) -> None:
+        """Insert or update multiple records in a single SQLite transaction."""
+        if not records:
+            return
+        rows = [
+            (
+                r.id,
+                job_id,
+                batch_id,
+                set_id,
+                r.batch,
+                r.set,
+                r.question,
+                r.answer,
+                r.difficulty,
+                r.question_type,
+                r.teacher_model,
+                r.status.value,
+                r.retry_count,
+                r.error_message,
+                r.source_reference,
+                r.created_at.isoformat(),
+                self._compute_q_hash(r.question),
+            )
+            for r in records
+        ]
+        with self.connection() as conn:
+            conn.executemany(
+                """
+                INSERT INTO records (
+                    record_id, job_id, batch_id, set_id, batch_number, set_number,
+                    question, answer, difficulty, question_type, teacher_model,
+                    status, retry_count, error_message, source_reference, created_at, q_hash
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(record_id) DO UPDATE SET
+                    answer = excluded.answer,
+                    status = excluded.status,
+                    retry_count = excluded.retry_count,
+                    error_message = excluded.error_message,
+                    teacher_model = excluded.teacher_model,
+                    q_hash = excluded.q_hash
+                """,
+                rows,
+            )
+
+    def has_question_hash(self, job_id: str, q_hash: bytes) -> bool:
+        """Check in O(log N) via SQLite index whether a normalized question hash already exists."""
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM records WHERE job_id = ? AND q_hash = ? LIMIT 1",
+                (job_id, q_hash),
+            ).fetchone()
+            return row is not None
+
+    def backfill_question_hashes(self, job_id: str, chunk_size: int = 2000) -> int:
+        """Populate missing q_hash values for legacy rows in bounded streaming chunks."""
+        updated = 0
+        with self.connection() as conn:
+            while True:
+                rows = conn.execute(
+                    """
+                    SELECT record_id, question FROM records
+                    WHERE job_id = ? AND q_hash IS NULL AND TRIM(question) != ''
+                    LIMIT ?
+                    """,
+                    (job_id, chunk_size),
+                ).fetchall()
+                if not rows:
+                    break
+                updates: list[tuple[bytes, str]] = []
+                for row in rows:
+                    q_hash = self._compute_q_hash(row["question"])
+                    updates.append((q_hash if q_hash is not None else b"", row["record_id"]))
+                conn.executemany(
+                    "UPDATE records SET q_hash = ? WHERE record_id = ?",
+                    updates,
+                )
+                updated += len(updates)
+        return updated
+
+    def iter_records(
         self,
         job_id: str,
         *,
         batch_id: str | None = None,
         set_id: str | None = None,
         status: RecordStatus | None = None,
-    ) -> list[dict[str, Any]]:
+        chunk_size: int = 2000,
+    ) -> Iterator[dict[str, Any]]:
+        """Stream records from SQLite using cursor fetchmany() in O(1) memory."""
         query = "SELECT * FROM records WHERE job_id = ?"
         params: list[Any] = [job_id]
         if batch_id is not None:
@@ -423,9 +614,65 @@ class Database:
             query += " AND status = ?"
             params.append(status.value)
         query += " ORDER BY batch_number ASC, set_number ASC, record_id ASC"
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            cursor = conn.execute(query, params)
+            while True:
+                rows = cursor.fetchmany(chunk_size)
+                if not rows:
+                    break
+                for row in rows:
+                    yield dict(row)
+        finally:
+            conn.close()
+
+    def get_records(
+        self,
+        job_id: str,
+        *,
+        batch_id: str | None = None,
+        set_id: str | None = None,
+        status: RecordStatus | None = None,
+    ) -> list[dict[str, Any]]:
+        return list(
+            self.iter_records(job_id, batch_id=batch_id, set_id=set_id, status=status)
+        )
+
+    def count_records(
+        self,
+        job_id: str,
+        *,
+        batch_id: str | None = None,
+        status: RecordStatus | None = None,
+    ) -> int:
+        query = "SELECT COUNT(*) AS cnt FROM records WHERE job_id = ?"
+        params: list[Any] = [job_id]
+        if batch_id is not None:
+            query += " AND batch_id = ?"
+            params.append(batch_id)
+        if status is not None:
+            query += " AND status = ?"
+            params.append(status.value)
         with self.connection() as conn:
-            rows = conn.execute(query, params).fetchall()
-            return [dict(r) for r in rows]
+            row = conn.execute(query, params).fetchone()
+            return int(row["cnt"] or 0)
+
+    def get_recent_questions(self, job_id: str, limit: int = 500) -> list[str]:
+        """Fetch only the most recent `limit` questions for bounded similarity context."""
+        if limit <= 0:
+            return []
+        with self.connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT question FROM records
+                WHERE job_id = ?
+                ORDER BY batch_number DESC, set_number DESC, record_id DESC
+                LIMIT ?
+                """,
+                (job_id, limit),
+            ).fetchall()
+            return [row["question"] for row in reversed(rows)]
 
     def get_all_questions(self, job_id: str) -> list[str]:
         with self.connection() as conn:
@@ -433,6 +680,132 @@ class Database:
                 "SELECT question FROM records WHERE job_id = ?", (job_id,)
             ).fetchall()
             return [row["question"] for row in rows]
+
+    def get_record_statistics(self, job_id: str) -> dict[str, Any]:
+        """Compute record count, retry, and length averages purely via SQL aggregation."""
+        with self.connection() as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total_records,
+                    SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) AS completed_records,
+                    SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) AS failed_records,
+                    COALESCE(SUM(retry_count), 0) AS total_retries,
+                    COALESCE(AVG(LENGTH(question)), 0.0) AS avg_question_length,
+                    COALESCE(AVG(CASE WHEN status = ? THEN LENGTH(answer) END), 0.0) AS avg_answer_length
+                FROM records
+                WHERE job_id = ?
+                """,
+                (
+                    RecordStatus.COMPLETED.value,
+                    RecordStatus.FAILED.value,
+                    RecordStatus.COMPLETED.value,
+                    job_id,
+                ),
+            ).fetchone()
+            return {
+                "total_records": int(row["total_records"] or 0),
+                "completed_records": int(row["completed_records"] or 0),
+                "failed_records": int(row["failed_records"] or 0),
+                "total_retries": int(row["total_retries"] or 0),
+                "avg_question_length": round(float(row["avg_question_length"] or 0.0), 2),
+                "avg_answer_length": round(float(row["avg_answer_length"] or 0.0), 2),
+            }
+
+    def get_validation_aggregates(
+        self,
+        job_id: str,
+        *,
+        issue_limit: int = 1000,
+    ) -> dict[str, Any]:
+        """Compute dataset validation totals and bounded issues via SQL without loading records."""
+        self.backfill_question_hashes(job_id)
+        with self.connection() as conn:
+            agg = conn.execute(
+                """
+                WITH ranked AS (
+                    SELECT
+                        record_id,
+                        status,
+                        answer,
+                        q_hash,
+                        CASE
+                            WHEN q_hash IS NOT NULL AND LENGTH(q_hash) > 0
+                            THEN ROW_NUMBER() OVER (
+                                PARTITION BY q_hash
+                                ORDER BY batch_number ASC, set_number ASC, record_id ASC
+                            )
+                            ELSE 1
+                        END AS q_occ
+                    FROM records
+                    WHERE job_id = ?
+                )
+                SELECT
+                    COUNT(*) AS total_records,
+                    COUNT(*) - COUNT(DISTINCT record_id) AS duplicate_ids,
+                    COALESCE(SUM(CASE WHEN q_occ > 1 THEN 1 ELSE 0 END), 0) AS duplicate_questions,
+                    COALESCE(SUM(
+                        CASE
+                            WHEN q_occ > 1
+                                 OR q_hash IS NULL
+                                 OR LENGTH(q_hash) = 0
+                                 OR (status = ? AND TRIM(answer) = '')
+                                 OR status = ?
+                            THEN 1
+                            ELSE 0
+                        END
+                    ), 0) AS invalid_records
+                FROM ranked
+                """,
+                (job_id, RecordStatus.COMPLETED.value, RecordStatus.FAILED.value),
+            ).fetchone()
+
+            issue_rows = conn.execute(
+                """
+                WITH ranked AS (
+                    SELECT
+                        record_id,
+                        status,
+                        answer,
+                        difficulty,
+                        error_message,
+                        q_hash,
+                        CASE
+                            WHEN q_hash IS NOT NULL AND LENGTH(q_hash) > 0
+                            THEN ROW_NUMBER() OVER (
+                                PARTITION BY q_hash
+                                ORDER BY batch_number ASC, set_number ASC, record_id ASC
+                            )
+                            ELSE 1
+                        END AS q_occ
+                    FROM records
+                    WHERE job_id = ?
+                )
+                SELECT record_id, status, answer, difficulty, error_message, q_hash, q_occ
+                FROM ranked
+                WHERE q_occ > 1
+                   OR q_hash IS NULL
+                   OR LENGTH(q_hash) = 0
+                   OR (status = ? AND TRIM(answer) = '')
+                   OR status = ?
+                   OR LOWER(difficulty) NOT IN ('beginner', 'intermediate', 'advanced', 'expert')
+                LIMIT ?
+                """,
+                (
+                    job_id,
+                    RecordStatus.COMPLETED.value,
+                    RecordStatus.FAILED.value,
+                    issue_limit,
+                ),
+            ).fetchall()
+
+            return {
+                "total_records": int(agg["total_records"] or 0),
+                "duplicate_ids": int(agg["duplicate_ids"] or 0),
+                "duplicate_questions": int(agg["duplicate_questions"] or 0),
+                "invalid_records": int(agg["invalid_records"] or 0),
+                "issue_rows": [dict(r) for r in issue_rows],
+            }
 
     # ---- Execution Logs ----
 

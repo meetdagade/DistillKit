@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 from pathlib import Path
 from typing import Any
@@ -376,8 +377,9 @@ def create_mcp_server(settings: AppSettings | None = None) -> MCPServer:
 
     @mcp.resource("distillkit://jobs/{job_id}/dataset")
     async def resource_job_dataset(job_id: str) -> str:
-        records = engine.db.get_records(job_id)
-        return json.dumps({"job_id": job_id, "record_count": len(records), "records": records[:100]}, indent=2)
+        total = engine.db.count_records(job_id)
+        sample = list(itertools.islice(engine.db.iter_records(job_id), 100))
+        return json.dumps({"job_id": job_id, "record_count": total, "records": sample}, indent=2)
 
     # ---------------- MCP Prompts ----------------
 

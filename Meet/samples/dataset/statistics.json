@@ -1,0 +1,103 @@
+{
+  "generated_at": "2026-12-15T19:39:55.652180+00:00",
+  "input_dir": "kaggle=C:\\Users\\Meet_Dagade\\DistillKit\\kaggle_outputs, groq=C:\\Users\\Meet_Dagade\\DistillKit\\.distillkit_groq\\shard_1, pool=C:\\Users\\Meet_Dagade\\DistillKit\\generated_datasets_pool, gap_pool=C:\\Users\\Meet_Dagade\\DistillKit\\generated_datasets_gap_api",
+  "output_dir": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_20k",
+  "source_jsonl_files_merged": 95,
+  "raw_records_seen": 25100,
+  "malformed_json_skipped": 0,
+  "duplicate_questions_removed": 1600,
+  "empty_questions_removed": 0,
+  "incomplete_or_failed_skipped": 40,
+  "total_merged_records": 23460,
+  "average_answer_length_chars": 519.07,
+  "source_breakdown": {
+    "kaggle_0": {
+      "raw": 6052,
+      "kept": 5059,
+      "duplicates": 986,
+      "rejected": 7
+    },
+    "kaggle_1": {
+      "raw": 6528,
+      "kept": 6211,
+      "duplicates": 305,
+      "rejected": 12
+    },
+    "kaggle_2": {
+      "raw": 5968,
+      "kept": 5649,
+      "duplicates": 308,
+      "rejected": 11
+    },
+    "pool_chunks": {
+      "raw": 3148,
+      "kept": 3141,
+      "duplicates": 0,
+      "rejected": 7
+    },
+    "gap_api_chunks": {
+      "raw": 3384,
+      "kept": 3380,
+      "duplicates": 1,
+      "rejected": 3
+    },
+    "groq_shard_1": {
+      "raw": 20,
+      "kept": 20,
+      "duplicates": 0,
+      "rejected": 0
+    }
+  },
+  "difficulty_distribution": {
+    "advanced": 2195,
+    "beginner": 9942,
+    "easy": 2,
+    "expert": 962,
+    "hard": 2,
+    "intermediate": 10355,
+    "medium": 2
+  },
+  "question_type_distribution": {
+    "advanced": 7,
+    "analytical": 4997,
+    "batch": 7,
+    "comparative": 1,
+    "interactive": 1,
+    "intermediate": 6,
+    "knowledge": 4,
+    "problem_solving": 4300,
+    "scenario": 1,
+    "scenario-based": 4,
+    "scenario_based": 5035,
+    "technical": 9097
+  },
+  "teacher_models": {
+    "Qwen/Qwen3-8B-AWQ": 16919,
+    "allam-2-7b": 288,
+    "gemini-3-flash-preview": 37,
+    "gemini-3.1-flash-lite-preview": 1267,
+    "gemini-3.5-flash-lite": 1795,
+    "gemini-flash-lite-latest": 6,
+    "glm-4.7-flash": 607,
+    "google/gemma-4-26b-a4b-it:free": 32,
+    "openai/gpt-oss-120b": 533,
+    "openai/gpt-oss-20b": 268,
+    "qwen/qwen3.8-27b": 699,
+    "qwen/qwen4-35b-a3b": 1009
+  },
+  "validation": {
+    "passed": true,
+    "total_records": 23460,
+    "valid_records": 23460,
+    "invalid_records": 0,
+    "duplicate_ids": 0,
+    "duplicate_questions": 0,
+    "error_count": 0,
+    "warning_count": 6
+  },
+  "artifacts": {
+    "dataset_jsonl": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_20k\\dataset.jsonl",
+    "instruction_format_jsonl": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_20k\\instruction_format.jsonl",
+    "statistics_json": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_20k\\statistics.json"
+  }
+}

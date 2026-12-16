@@ -18,7 +18,16 @@ env/
 *.sqlite
 *.sqlite3
 generated_datasets/
+generated_datasets*/
 .distillkit/
+.distillkit*/
+kaggle_outputs/
+kaggle_export/
+colab_export/
+lightning_export/
+merged_20k/
+DistillKit.zip
+.gravitas/
 
 # IDE & OS
 .vscode/
@@ -29,6 +38,7 @@ Thumbs.db
 # Environment & secrets
 .env
 .env.*
+.env.keys
 !.env.example
 
 # Testing

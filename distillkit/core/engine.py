@@ -9,7 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from distillkit.core.config import AppSettings, GenerationConfig
-from distillkit.core.exceptions import BatchExecutionError, ConfigurationError
+from distillkit.core.exceptions import (
+    BatchExecutionError,
+    ConfigurationError,
+    QuestionValidationError,
+)
 from distillkit.core.models import (
     BatchStatus,
     DatasetRecord,
@@ -20,6 +24,11 @@ from distillkit.core.models import (
     RecordStatus,
     SetStatus,
 )
+from distillkit.core.source_grounding import (
+    StreamingSourceCorpus,
+    iter_source_chunks,
+    resolve_source_reference,
+)
 from distillkit.generators import (
     AnswerGenerator,
     QuestionDeduplicator,
@@ -28,7 +37,7 @@ from distillkit.generators import (
 from distillkit.providers import BaseModelProvider, ModelRegistry
 from distillkit.storage.database import Database
 from distillkit.storage.exporter import DatasetStorage
-from distillkit.validators import DatasetValidator, ValidationReport
+from distillkit.validators import DatasetValidator, ValidationIssue, ValidationReport
 
 
 def _row_to_record(row: dict[str, Any]) -> DatasetRecord:
@@ -76,8 +85,19 @@ class BatchExecutionEngine:
         self.db.add_log(job_id, "INFO", "Safe stop requested by user.")
 
     def create_job(self, config: GenerationConfig, *, job_id: str | None = None) -> JobMetadata:
-        """Persist a new configured job and initialize its batches, sets, and output directory."""
-        jid = job_id or uuid.uuid4().hex[:12]
+        """Persist a new configured job lazily (without pre-inserting millions of empty rows)."""
+        if config.has_source_grounding:
+            first_chunk = next(
+                iter_source_chunks(
+                    source_file=config.source_file,
+                    source_files=config.source_files,
+                    source_dir=config.source_dir,
+                ),
+                None,
+            )
+            if first_chunk is None:
+                raise ConfigurationError("Configured source corpus contains no records.")
+        jid = job_id or config.batch_label or uuid.uuid4().hex[:12]
         storage = DatasetStorage(Path(config.output_directory))
         job_dir = storage.get_job_dir(config.domain_slug(), jid)
 
@@ -108,27 +128,6 @@ class BatchExecutionEngine:
             output_dir=str(job_dir),
             config_json=config.model_dump_json(),
         )
-
-        for b_num in range(1, config.number_of_batches + 1):
-            batch_id = f"{jid}_batch_{b_num:03d}"
-            self.db.upsert_batch(
-                batch_id=batch_id,
-                job_id=jid,
-                batch_number=b_num,
-                status=BatchStatus.PENDING,
-                total_sets=config.sets_per_batch,
-                total_questions=config.sets_per_batch * config.questions_per_set,
-            )
-            for s_num in range(1, config.sets_per_batch + 1):
-                set_id = f"{batch_id}_set_{s_num:03d}"
-                self.db.upsert_set(
-                    set_id=set_id,
-                    batch_id=batch_id,
-                    job_id=jid,
-                    set_number=s_num,
-                    status=SetStatus.PENDING,
-                    question_count=config.questions_per_set,
-                )
 
         storage.init_job_dir(config, metadata)
         self.db.add_log(
@@ -187,95 +186,171 @@ class BatchExecutionEngine:
             allow_private_network=config.execution.allow_private_network_endpoints,
         )
 
+        # Reconcile counts/hashes on resume before incremental tracking
+        if job_row["status"] != JobStatus.CONFIGURED.value or self.db.count_records(job_id) > 0:
+            self.db.backfill_question_hashes(job_id)
+            self.db.refresh_job_counts(job_id)
+
         self.db.update_job_status(job_id, JobStatus.RUNNING)
         self.db.add_log(job_id, "INFO", "Starting/resuming batch execution.")
         storage.write_progress(job_dir, self._build_metadata(job_id))
 
-        existing_questions = self.db.get_all_questions(job_id)
+        recent_questions = self.db.get_recent_questions(
+            job_id, limit=config.execution.similarity_window_size
+        )
         deduplicator = QuestionDeduplicator(
             similarity_threshold=config.execution.similarity_threshold,
             enable_similarity=config.execution.enable_similarity_dedup,
-            existing_questions=existing_questions,
+            similarity_window_size=config.execution.similarity_window_size,
+            existing_questions=recent_questions,
+            db=self.db,
+            job_id=job_id,
         )
         q_gen = QuestionGenerator(active_provider, config, deduplicator=deduplicator)
         a_gen = AnswerGenerator(active_provider, config)
         semaphore = asyncio.Semaphore(config.execution.max_concurrent_requests)
+        source_corpus = (
+            StreamingSourceCorpus(
+                source_file=config.source_file,
+                source_files=config.source_files,
+                source_dir=config.source_dir,
+            )
+            if config.has_source_grounding
+            else None
+        )
 
         try:
-            batches = self.db.get_batches(job_id)
-            for batch_row in batches:
+            existing_batches = {b["batch_number"]: b for b in self.db.get_batches(job_id)}
+            any_failed_sets = False
+            for b_idx in range(1, config.number_of_batches + 1):
                 if self._check_interrupted(job_id, storage, job_dir):
                     return self._build_metadata(job_id)
 
-                batch_id = batch_row["batch_id"]
-                batch_num = batch_row["batch_number"]
-                if batch_row["status"] in (
+                effective_batch_num = b_idx + config.batch_number_offset
+                batch_row = existing_batches.get(effective_batch_num)
+                batch_id = (
+                    batch_row["batch_id"]
+                    if batch_row is not None
+                    else f"{job_id}_batch_{effective_batch_num:03d}"
+                )
+                if batch_row is not None and batch_row["status"] in (
                     BatchStatus.COMPLETED.value,
                     BatchStatus.COMPLETED_WITH_ERRORS.value,
                 ):
                     continue
 
-                self.db.add_log(job_id, "INFO", f"Starting batch {batch_num}.", batch_id=batch_id)
-                sets = self.db.get_sets_for_batch(batch_id)
+                if batch_row is None:
+                    self.db.upsert_batch(
+                        batch_id=batch_id,
+                        job_id=job_id,
+                        batch_number=effective_batch_num,
+                        status=BatchStatus.PENDING,
+                        total_sets=config.sets_per_batch,
+                        total_questions=config.sets_per_batch * config.questions_per_set,
+                    )
+                else:
+                    self.db.refresh_batch_counts(batch_id)
 
-                for set_row in sets:
+                self.db.add_log(
+                    job_id,
+                    "INFO",
+                    f"Starting batch {effective_batch_num}.",
+                    batch_id=batch_id,
+                )
+
+                incomplete_sets = self.db.get_incomplete_sets_for_batch(batch_id)
+                max_existing_set = self.db.get_max_set_number(batch_id)
+                pending_set_nums: list[int] = [s["set_number"] for s in incomplete_sets]
+
+                async def _run_one_set(set_num: int, is_new: bool) -> bool:
                     if self._check_interrupted(job_id, storage, job_dir):
-                        return self._build_metadata(job_id)
-
-                    set_id = set_row["set_id"]
-                    set_num = set_row["set_number"]
-                    if set_row["status"] in (
-                        SetStatus.COMPLETED.value,
-                        SetStatus.COMPLETED_WITH_ERRORS.value,
-                    ):
-                        continue
-
-                    await self._execute_set(
+                        return False
+                    set_id = f"{batch_id}_set_{set_num:03d}"
+                    if is_new:
+                        self.db.upsert_set(
+                            set_id=set_id,
+                            batch_id=batch_id,
+                            job_id=job_id,
+                            set_number=set_num,
+                            status=SetStatus.PENDING,
+                            question_count=config.questions_per_set,
+                        )
+                    deltas = await self._execute_set(
                         job_id=job_id,
                         batch_id=batch_id,
                         set_id=set_id,
-                        batch_num=batch_num,
+                        batch_idx=b_idx,
+                        batch_num=effective_batch_num,
                         set_num=set_num,
                         config=config,
                         q_gen=q_gen,
                         a_gen=a_gen,
                         semaphore=semaphore,
+                        source_corpus=source_corpus,
                     )
-                    self.db.refresh_batch_counts(batch_id)
-                    self.db.refresh_job_counts(job_id)
+                    if deltas is None:
+                        self.db.refresh_batch_counts(batch_id)
+                        self.db.refresh_job_counts(job_id)
+                    else:
+                        delta_c, delta_f = deltas
+                        self.db.increment_counts(
+                            job_id=job_id,
+                            batch_id=batch_id,
+                            completed_delta=delta_c,
+                            failed_delta=delta_f,
+                        )
                     storage.write_progress(job_dir, self._build_metadata(job_id))
+                    return True
 
-                # Save batch files atomically after all sets in the batch finish
+                for set_num in pending_set_nums:
+                    if not await _run_one_set(set_num, is_new=False):
+                        return self._build_metadata(job_id)
+
+                for set_num in range(max_existing_set + 1, config.sets_per_batch + 1):
+                    if not await _run_one_set(set_num, is_new=True):
+                        return self._build_metadata(job_id)
+
+                # Stream batch artifacts to disk in O(1) RAM after all sets in the batch finish
                 self.db.update_batch_status(batch_id, BatchStatus.SAVING)
-                batch_rows = self.db.get_records(job_id, batch_id=batch_id)
-                batch_records = [
-                    _row_to_record({**r, "domain": config.domain_slug()}) for r in batch_rows
-                ]
-                storage.write_batch_artifacts(
+                domain_slug = config.domain_slug()
+                batch_records_iter = (
+                    _row_to_record({**r, "domain": domain_slug})
+                    for r in self.db.iter_records(job_id, batch_id=batch_id)
+                )
+                storage.write_batch_artifacts_stream(
                     job_dir=job_dir,
-                    domain_slug=config.domain_slug(),
-                    batch_number=batch_num,
-                    records=batch_records,
+                    domain_slug=domain_slug,
+                    batch_number=effective_batch_num,
+                    records_iter=batch_records_iter,
                     output_formats=config.output_formats,
+                    shard_size=config.jsonl_shard_size,
+                    total_hint=config.sets_per_batch * config.questions_per_set,
                 )
 
+                batch_sets = self.db.get_sets_for_batch(batch_id)
+                has_failed_sets = any(
+                    s["status"] == SetStatus.FAILED.value for s in batch_sets
+                )
+                any_failed_sets = any_failed_sets or has_failed_sets
                 _, batch_failed = self.db.refresh_batch_counts(batch_id)
                 final_batch_status = (
                     BatchStatus.COMPLETED_WITH_ERRORS
-                    if batch_failed > 0
+                    if batch_failed > 0 or has_failed_sets
                     else BatchStatus.COMPLETED
                 )
                 self.db.update_batch_status(batch_id, final_batch_status, completed=True)
                 self.db.add_log(
                     job_id,
                     "INFO",
-                    f"Completed batch {batch_num} with status {final_batch_status.value}.",
+                    f"Completed batch {effective_batch_num} with status {final_batch_status.value}.",
                     batch_id=batch_id,
                 )
 
             _, total_failed = self.db.refresh_job_counts(job_id)
             final_status = (
-                JobStatus.COMPLETED_WITH_ERRORS if total_failed > 0 else JobStatus.COMPLETED
+                JobStatus.COMPLETED_WITH_ERRORS
+                if total_failed > 0 or any_failed_sets
+                else JobStatus.COMPLETED
             )
             self.db.update_job_status(job_id, final_status)
             self.export_job(
@@ -317,38 +392,73 @@ class BatchExecutionEngine:
         job_id: str,
         batch_id: str,
         set_id: str,
+        batch_idx: int = 1,
         batch_num: int,
         set_num: int,
         config: GenerationConfig,
         q_gen: QuestionGenerator,
         a_gen: AnswerGenerator,
         semaphore: asyncio.Semaphore,
-    ) -> None:
+        source_corpus: StreamingSourceCorpus | None = None,
+    ) -> tuple[int, int]:
+        source_context: str | None = None
+        slice_refs: list[str] = []
+        if source_corpus is not None:
+            source_context, slice_refs = source_corpus.slice_for_set(
+                batch_number=batch_idx,
+                set_number=set_num,
+                sets_per_batch=config.sets_per_batch,
+                records_per_set=config.source_records_per_set,
+                source_offset=config.source_offset,
+            )
+
         existing_rows = self.db.get_records(job_id, set_id=set_id)
+        prev_completed = sum(
+            1 for r in existing_rows if r["status"] == RecordStatus.COMPLETED.value
+        )
+        prev_failed = sum(1 for r in existing_rows if r["status"] == RecordStatus.FAILED.value)
 
         if not existing_rows:
             self.db.update_batch_status(batch_id, BatchStatus.GENERATING_QUESTIONS)
             self.db.update_set_status(set_id, SetStatus.GENERATING_QUESTIONS)
-            questions = await q_gen.generate_set(batch_number=batch_num, set_number=set_num)
+            try:
+                questions = await q_gen.generate_set(
+                    batch_number=batch_idx,
+                    set_number=set_num,
+                    source_context=source_context,
+                )
+            except QuestionValidationError as exc:
+                self.db.update_set_status(set_id, SetStatus.FAILED)
+                self.db.add_log(
+                    job_id,
+                    "ERROR",
+                    f"Set {set_num} (batch {batch_num}) failed question generation: {exc}",
+                    batch_id=batch_id,
+                )
+                return 0, 0
 
             self.db.update_batch_status(batch_id, BatchStatus.VALIDATING_QUESTIONS)
+            pending_records: list[DatasetRecord] = []
             for q in questions:
-                pending = DatasetRecord(
-                    id=q.question_id,
-                    domain=config.domain_slug(),
-                    batch=batch_num,
-                    set=set_num,
-                    question=q.question,
-                    answer="",
-                    difficulty=q.difficulty,
-                    question_type=q.type,
-                    teacher_model=config.effective_teacher_model,
-                    status=RecordStatus.PENDING,
-                    source_reference=q.source_reference,
+                resolved_ref = resolve_source_reference(q.source_reference, slice_refs)
+                pending_records.append(
+                    DatasetRecord(
+                        id=q.question_id,
+                        domain=config.domain_slug(),
+                        batch=batch_num,
+                        set=set_num,
+                        question=q.question,
+                        answer="",
+                        difficulty=q.difficulty,
+                        question_type=q.type,
+                        teacher_model=config.effective_teacher_model,
+                        status=RecordStatus.PENDING,
+                        source_reference=resolved_ref,
+                    )
                 )
-                self.db.upsert_record(
-                    record=pending, job_id=job_id, batch_id=batch_id, set_id=set_id
-                )
+            self.db.upsert_records_batch(
+                records=pending_records, job_id=job_id, batch_id=batch_id, set_id=set_id
+            )
             existing_rows = self.db.get_records(job_id, set_id=set_id)
 
         # Answer only PENDING records (preserves completed records on resume)
@@ -371,7 +481,10 @@ class BatchExecutionEngine:
             async def _answer_one(q: GeneratedQuestion) -> None:
                 async with semaphore:
                     rec = await a_gen.generate_answer(
-                        q, batch_number=batch_num, set_number=set_num
+                        q,
+                        batch_number=batch_num,
+                        set_number=set_num,
+                        source_context=source_context,
                     )
                     self.db.upsert_record(
                         record=rec, job_id=job_id, batch_id=batch_id, set_id=set_id
@@ -381,11 +494,16 @@ class BatchExecutionEngine:
             self.db.update_batch_status(batch_id, BatchStatus.VALIDATING_ANSWERS)
 
         final_rows = self.db.get_records(job_id, set_id=set_id)
+        new_completed = sum(
+            1 for r in final_rows if r["status"] == RecordStatus.COMPLETED.value
+        )
+        new_failed = sum(1 for r in final_rows if r["status"] == RecordStatus.FAILED.value)
         has_failures = any(r["status"] != RecordStatus.COMPLETED.value for r in final_rows)
         self.db.update_set_status(
             set_id,
             SetStatus.COMPLETED_WITH_ERRORS if has_failures else SetStatus.COMPLETED,
         )
+        return new_completed - prev_completed, new_failed - prev_failed
 
     async def resume_job(
         self,
@@ -415,10 +533,29 @@ class BatchExecutionEngine:
         )
         a_gen = AnswerGenerator(active_provider, config)
         semaphore = asyncio.Semaphore(config.execution.max_concurrent_requests)
+        source_corpus = (
+            StreamingSourceCorpus(
+                source_file=config.source_file,
+                source_files=config.source_files,
+                source_dir=config.source_dir,
+            )
+            if config.has_source_grounding
+            else None
+        )
         affected_batches: set[tuple[str, int]] = set()
 
         async def _retry_one(row: dict[str, Any]) -> None:
             async with semaphore:
+                row_context: str | None = None
+                if source_corpus is not None:
+                    b_idx = max(1, row["batch_number"] - config.batch_number_offset)
+                    row_context, _ = source_corpus.slice_for_set(
+                        batch_number=b_idx,
+                        set_number=row["set_number"],
+                        sets_per_batch=config.sets_per_batch,
+                        records_per_set=config.source_records_per_set,
+                        source_offset=config.source_offset,
+                    )
                 q = GeneratedQuestion(
                     question_id=row["record_id"],
                     question=row["question"],
@@ -427,7 +564,10 @@ class BatchExecutionEngine:
                     source_reference=row["source_reference"],
                 )
                 rec = await a_gen.generate_answer(
-                    q, batch_number=row["batch_number"], set_number=row["set_number"]
+                    q,
+                    batch_number=row["batch_number"],
+                    set_number=row["set_number"],
+                    source_context=row_context,
                 )
                 self.db.upsert_record(
                     record=rec,
@@ -441,15 +581,20 @@ class BatchExecutionEngine:
 
         storage = DatasetStorage(Path(config.output_directory))
         job_dir = Path(job_row["output_dir"])
+        domain_slug = config.domain_slug()
         for batch_id, batch_num in affected_batches:
-            b_rows = self.db.get_records(job_id, batch_id=batch_id)
-            b_recs = [_row_to_record({**r, "domain": config.domain_slug()}) for r in b_rows]
-            storage.write_batch_artifacts(
+            b_iter = (
+                _row_to_record({**r, "domain": domain_slug})
+                for r in self.db.iter_records(job_id, batch_id=batch_id)
+            )
+            storage.write_batch_artifacts_stream(
                 job_dir=job_dir,
-                domain_slug=config.domain_slug(),
+                domain_slug=domain_slug,
                 batch_number=batch_num,
-                records=b_recs,
+                records_iter=b_iter,
                 output_formats=config.output_formats,
+                shard_size=config.jsonl_shard_size,
+                total_hint=config.sets_per_batch * config.questions_per_set,
             )
             _, b_failed = self.db.refresh_batch_counts(batch_id)
             self.db.update_batch_status(
@@ -472,11 +617,71 @@ class BatchExecutionEngine:
         }
 
     def validate_job_dataset(self, job_id: str) -> ValidationReport:
-        """Run deterministic rule-based validation on all records of a job."""
-        _, config = self._load_job_and_config(job_id)
-        rows = self.db.get_records(job_id)
-        records = [_row_to_record({**r, "domain": config.domain_slug()}) for r in rows]
-        return DatasetValidator().validate_records(records)
+        """Run deterministic rule-based validation via SQL aggregation in O(1) RAM."""
+        self._load_job_and_config(job_id)
+        agg = self.db.get_validation_aggregates(job_id, issue_limit=1000)
+        issues: list[ValidationIssue] = []
+        valid_diffs = DatasetValidator.VALID_DIFFICULTIES
+        for row in agg["issue_rows"]:
+            rid = row["record_id"]
+            q_hash = row["q_hash"]
+            if q_hash is None or len(q_hash) == 0:
+                issues.append(
+                    ValidationIssue(
+                        record_id=rid,
+                        rule="non_empty_question",
+                        severity="error",
+                        message="Question text is empty.",
+                    )
+                )
+            elif int(row["q_occ"]) > 1:
+                issues.append(
+                    ValidationIssue(
+                        record_id=rid,
+                        rule="unique_question",
+                        severity="error",
+                        message="Duplicate question text detected.",
+                    )
+                )
+            if row["status"] == RecordStatus.COMPLETED.value and not str(row["answer"]).strip():
+                issues.append(
+                    ValidationIssue(
+                        record_id=rid,
+                        rule="non_empty_answer",
+                        severity="error",
+                        message="Completed record has an empty answer.",
+                    )
+                )
+            elif row["status"] == RecordStatus.FAILED.value:
+                issues.append(
+                    ValidationIssue(
+                        record_id=rid,
+                        rule="record_status",
+                        severity="warning",
+                        message=f"Record failed generation: {row['error_message'] or 'unknown'}",
+                    )
+                )
+            if str(row["difficulty"]).lower() not in valid_diffs:
+                issues.append(
+                    ValidationIssue(
+                        record_id=rid,
+                        rule="valid_difficulty",
+                        severity="warning",
+                        message=f"Unexpected difficulty value {row['difficulty']!r}.",
+                    )
+                )
+
+        total_records = agg["total_records"]
+        invalid_records = agg["invalid_records"]
+        return ValidationReport(
+            total_records=total_records,
+            valid_records=max(0, total_records - invalid_records),
+            invalid_records=invalid_records,
+            duplicate_ids=agg["duplicate_ids"],
+            duplicate_questions=agg["duplicate_questions"],
+            issues=issues,
+            factually_verified=False,
+        )
 
     def get_statistics(
         self,
@@ -484,37 +689,23 @@ class BatchExecutionEngine:
         *,
         extra_stats: dict[str, Any] | None = None,
     ) -> DatasetStatistics:
-        """Compute dataset statistics directly from persisted SQLite records."""
+        """Compute dataset statistics via SQL aggregation in O(1) RAM."""
         _, config = self._load_job_and_config(job_id)
-        rows = self.db.get_records(job_id)
-        records = [_row_to_record({**r, "domain": config.domain_slug()}) for r in rows]
-        completed = [r for r in records if r.status == RecordStatus.COMPLETED]
-        failed = [r for r in records if r.status == RecordStatus.FAILED]
-
-        avg_q = (
-            round(sum(len(r.question) for r in records) / len(records), 2)
-            if records
-            else 0.0
-        )
-        avg_a = (
-            round(sum(len(r.answer) for r in completed) / len(completed), 2)
-            if completed
-            else 0.0
-        )
-        val_report = DatasetValidator().validate_records(records)
+        rec_stats = self.db.get_record_statistics(job_id)
+        val_report = self.validate_job_dataset(job_id)
         extra = extra_stats or {}
 
         return DatasetStatistics(
             job_id=job_id,
             domain=config.domain,
-            total_questions_generated=len(records),
-            total_answers_generated=len(completed),
-            completed_records=len(completed),
-            failed_records=len(failed),
+            total_questions_generated=rec_stats["total_records"],
+            total_answers_generated=rec_stats["completed_records"],
+            completed_records=rec_stats["completed_records"],
+            failed_records=rec_stats["failed_records"],
             duplicate_questions_rejected=int(extra.get("duplicate_questions_rejected", 0)),
-            retry_count=int(extra.get("retry_count", sum(r.retry_count for r in records))),
-            average_question_length=avg_q,
-            average_answer_length=avg_a,
+            retry_count=int(extra.get("retry_count", rec_stats["total_retries"])),
+            average_question_length=rec_stats["avg_question_length"],
+            average_answer_length=rec_stats["avg_answer_length"],
             total_inference_duration_seconds=float(
                 extra.get("total_inference_duration_seconds", 0.0)
             ),
@@ -533,19 +724,23 @@ class BatchExecutionEngine:
         *,
         extra_stats: dict[str, Any] | None = None,
     ) -> Path:
-        """Export consolidated JSON, JSONL, instruction_format.jsonl, and statistics.json."""
+        """Stream-export sharded JSONL, instruction_format JSONL, optional JSON, and statistics.json."""
         job_row, config = self._load_job_and_config(job_id)
-        rows = self.db.get_records(job_id)
-        records = [_row_to_record({**r, "domain": config.domain_slug()}) for r in rows]
         stats = self.get_statistics(job_id, extra_stats=extra_stats)
 
         storage = DatasetStorage(Path(config.output_directory))
         job_dir = Path(job_row["output_dir"])
         storage.write_progress(job_dir, self._build_metadata(job_id))
-        return storage.export_final_dataset(
+        domain_slug = config.domain_slug()
+        records_iter = (
+            _row_to_record({**r, "domain": domain_slug})
+            for r in self.db.iter_records(job_id)
+        )
+        return storage.export_final_dataset_stream(
             job_dir=job_dir,
-            domain_slug=config.domain_slug(),
-            records=records,
+            domain_slug=domain_slug,
+            records_iter=records_iter,
             statistics=stats,
             output_formats=config.output_formats,
+            shard_size=config.jsonl_shard_size,
         )

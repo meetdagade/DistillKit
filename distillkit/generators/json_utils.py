@@ -7,11 +7,17 @@ import re
 from typing import Any
 
 _FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
+_THINK_RE = re.compile(r"<think>[\s\S]*?</think>", re.IGNORECASE)
+
+
+def strip_thinking_tags(raw_text: str) -> str:
+    """Remove <think>...</think> reasoning blocks emitted by thinking models."""
+    return _THINK_RE.sub("", raw_text).strip()
 
 
 def extract_json_object(raw_text: str) -> dict[str, Any]:
-    """Parse a JSON object from raw model output, stripping markdown fences if present."""
-    text = raw_text.strip()
+    """Parse a JSON object from raw model output, stripping thinking tags and markdown fences."""
+    text = strip_thinking_tags(raw_text)
     if not text:
         raise ValueError("Empty response text.")
 

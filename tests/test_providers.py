@@ -11,6 +11,7 @@ import pytest
 from distillkit.core.config import ProviderConfig
 from distillkit.core.exceptions import (
     ConfigurationError,
+    ModelGenerationError,
     ModelUnavailableError,
     ProviderConnectionError,
     SecurityError,
@@ -22,6 +23,7 @@ from distillkit.providers import (
     OllamaProvider,
     OpenAICompatibleProvider,
 )
+from distillkit.providers.openai_compat import is_daily_quota_error, parse_retry_after
 
 
 def _mock_async_client(handler: Any):
@@ -149,3 +151,279 @@ async def test_huggingface_local_guard_and_registry() -> None:
     assert isinstance(registry.get_provider("ollama"), OllamaProvider)
     with pytest.raises(ConfigurationError):
         registry.get_provider("unknown_provider")
+
+
+def test_parse_retry_after_and_daily_quota_detection() -> None:
+    assert parse_retry_after("3.5") == 3.5
+    assert parse_retry_after(None, "Please try again in 2.4s.") == 2.4
+    assert parse_retry_after(None, "Please try again in 250ms.") == pytest.approx(0.25)
+    assert parse_retry_after(None, "Please try again in 1m15.5s.") == pytest.approx(75.5)
+    assert parse_retry_after("invalid", "no hint here") is None
+
+    assert is_daily_quota_error(429, "Rate limit reached for TPD limit") is True
+    assert is_daily_quota_error(429, "tokens per day exceeded") is True
+    assert is_daily_quota_error(429, "requests per day exceeded (RPD)") is True
+    assert is_daily_quota_error(429, "tokens per minute exceeded") is False
+    assert is_daily_quota_error(500, "tokens per day exceeded") is False
+
+
+async def test_openai_retries_429_and_respects_retry_after(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                429,
+                headers={"Retry-After": "1.2"},
+                json={"error": {"message": "Rate limit reached. Please try again in 1.2s."}},
+            )
+        if calls == 2:
+            return httpx.Response(503, json={"error": "temporary outage"})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "recovered"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+            },
+        )
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_async_client(handler))
+    monkeypatch.setattr("distillkit.providers.openai_compat.asyncio.sleep", fake_sleep)
+
+    provider = OpenAICompatibleProvider(
+        ProviderConfig(
+            name="openai_compatible",
+            base_url="https://api.groq.com/openai/v1",
+            api_key="gsk-test-secret",
+            max_retries=4,
+        )
+    )
+    res = await provider.generate("qwen/qwen3.8-27b", [{"role": "user", "content": "hi"}])
+    assert res.content == "recovered"
+    assert calls == 3
+    assert len(sleeps) == 2
+    assert 1.2 <= sleeps[0] <= 1.75
+
+
+async def test_openai_daily_quota_exhaustion_fails_fast(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            429,
+            json={
+                "error": {
+                    "message": "Rate limit reached on tokens per day (TPD). Please try again in 1h."
+                }
+            },
+        )
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_async_client(handler))
+    provider = OpenAICompatibleProvider(
+        ProviderConfig(
+            name="openai_compatible",
+            base_url="https://api.groq.com/openai/v1",
+            api_key="gsk-test-secret",
+            max_retries=5,
+        )
+    )
+    with pytest.raises(ModelGenerationError) as exc_info:
+        await provider.generate("qwen/qwen3.8-27b", [{"role": "user", "content": "hi"}])
+    assert calls == 1
+    assert exc_info.value.details.get("error_code") == "daily_quota_exhausted"
+    assert exc_info.value.details.get("retryable") is False
+    assert "DAILY_QUOTA_EXHAUSTED" in str(exc_info.value)
+
+
+async def test_openai_retries_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+
+    async def fake_sleep(delay: float) -> None:
+        return None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ReadTimeout("timed out")
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "ok after timeout"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 3},
+            },
+        )
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_async_client(handler))
+    monkeypatch.setattr("distillkit.providers.openai_compat.asyncio.sleep", fake_sleep)
+
+    provider = OpenAICompatibleProvider(
+        ProviderConfig(
+            name="openai_compatible",
+            base_url="https://api.groq.com/openai/v1",
+            api_key="gsk-test-secret",
+            max_retries=3,
+        )
+    )
+    res = await provider.generate("qwen/qwen3.8-27b", [{"role": "user", "content": "hi"}])
+    assert res.content == "ok after timeout"
+    assert calls == 2
+
+
+async def test_gemini_provider_auth_json_thinking_and_thought_filter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from distillkit.providers.gemini import GeminiProvider
+
+    seen_headers: dict[str, str] = {}
+    seen_payloads: list[dict[str, Any]] = []
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        seen_headers.update(dict(request.headers))
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200,
+                json={"models": [{"name": "models/gemini-3.5-flash-lite"}]},
+            )
+        if request.url.path.endswith(":generateContent"):
+            body = json.loads(request.content.decode())
+            seen_payloads.append(body)
+            # First call simulates a model rejecting thinkingConfig
+            if calls == 2 and "thinkingConfig" in body.get("generationConfig", {}):
+                return httpx.Response(
+                    400,
+                    json={"error": {"code": 400, "message": "Request contains an invalid argument."}},
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "finishReason": "STOP",
+                            "content": {
+                                "parts": [
+                                    {"text": "internal thought", "thought": True},
+                                    {"text": '{"questions": [{"question_id": "1"}]}'},
+                                ]
+                            },
+                        }
+                    ],
+                    "usageMetadata": {"promptTokenCount": 12, "candidatesTokenCount": 9},
+                },
+            )
+        return httpx.Response(404)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_async_client(handler))
+    provider = GeminiProvider(
+        ProviderConfig(
+            name="gemini",
+            api_key="AQ.Ab8TestSecretKeyValue123456",
+            think=False,
+            max_retries=3,
+        )
+    )
+    models = await provider.list_models()
+    assert models[0].identifier == "gemini-3.5-flash-lite"
+    assert seen_headers.get("x-goog-api-key") == "AQ.Ab8TestSecretKeyValue123456"
+    assert "authorization" not in {k.lower() for k in seen_headers}
+
+    res = await provider.generate(
+        "gemini-3.5-flash-lite",
+        [
+            {"role": "system", "content": "Return JSON only."},
+            {"role": "user", "content": "Hello"},
+        ],
+        max_tokens=512,
+        json_mode=True,
+    )
+    assert res.content == '{"questions": [{"question_id": "1"}]}'
+    assert res.prompt_tokens == 12
+    assert res.completion_tokens == 9
+    assert seen_payloads[-1]["generationConfig"]["responseMimeType"] == "application/json"
+    assert seen_payloads[-1]["generationConfig"]["maxOutputTokens"] >= 2048
+    assert "thinkingConfig" not in seen_payloads[-1]["generationConfig"]
+
+
+async def test_gemini_daily_quota_and_max_tokens_protection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from distillkit.providers.gemini import GeminiProvider, is_gemini_daily_quota_error
+
+    assert is_gemini_daily_quota_error(429, "GenerateRequestsPerDayPerProjectPerModel") is True
+    assert is_gemini_daily_quota_error(429, "GenerateRequestsPerMinutePerProject") is False
+
+    def quota_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            429,
+            json={"error": {"code": 429, "message": "Quota exceeded for metric: RequestsPerDay"}},
+        )
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_async_client(quota_handler))
+    provider = GeminiProvider(
+        ProviderConfig(name="gemini", api_key="AQ.Ab8TestSecretKeyValue123456", max_retries=3)
+    )
+    with pytest.raises(ModelGenerationError) as exc_info:
+        await provider.generate("gemini-3.5-flash-lite", [{"role": "user", "content": "hi"}])
+    assert exc_info.value.details.get("error_code") == "daily_quota_exhausted"
+    assert exc_info.value.details.get("retryable") is False
+
+
+async def test_gemini_truncation_raises_instead_of_returning_partial_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from distillkit.providers.gemini import GeminiProvider
+
+    async def fake_sleep(_delay: float) -> None:
+        return None
+
+    def trunc_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "finishReason": "MAX_TOKENS",
+                        "content": {"parts": [{"text": '{"questions": ['}]},
+                    }
+                ]
+            },
+        )
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_async_client(trunc_handler))
+    monkeypatch.setattr("distillkit.providers.gemini.asyncio.sleep", fake_sleep)
+    provider = GeminiProvider(
+        ProviderConfig(name="gemini", api_key="AQ.Ab8TestSecretKeyValue123456", max_retries=1)
+    )
+    with pytest.raises(ModelGenerationError) as exc_info:
+        await provider.generate(
+            "gemini-3.5-flash-lite",
+            [{"role": "user", "content": "hi"}],
+            json_mode=True,
+        )
+    assert exc_info.value.details.get("error_code") == "max_tokens_truncated"
+
+
+def test_registry_supports_gemini_and_secret_redaction() -> None:
+    from distillkit.providers.gemini import GeminiProvider
+    from distillkit.utils.security import redact_secrets
+
+    registry = ModelRegistry()
+    assert "gemini" in registry.SUPPORTED_PROVIDERS
+    assert isinstance(registry.get_provider("gemini"), GeminiProvider)
+
+    redacted = redact_secrets(
+        "Failed with gsk_1234567890abcdef and AQ.Ab8SecretToken1234567890",
+    )
+    assert "gsk_1234567890abcdef" not in redacted
+    assert "AQ.Ab8SecretToken1234567890" not in redacted

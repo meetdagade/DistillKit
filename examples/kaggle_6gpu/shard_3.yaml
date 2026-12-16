@@ -1,0 +1,44 @@
+domain: "CISA Known Exploited Vulnerabilities & Incident Triage"
+number_of_batches: 1
+sets_per_batch: 833
+questions_per_set: 4
+source_records_per_set: 2
+source_offset: 608
+jsonl_shard_size: 5000
+output_formats:
+  - jsonl
+source_file: "/kaggle/working/known_exploited_vulnerabilities.csv"
+provider: openai_compatible
+model: "Qwen/Qwen3-8B-AWQ"
+provider_config:
+  name: openai_compatible
+  base_url: "http://127.0.0.1:8000/v1"
+  context_length: 4096
+  max_tokens: 1024
+  temperature: 0.5
+  timeout_seconds: 180.0
+  max_retries: 5
+expected_answer_length: "concise (3-5 clear, technically accurate sentences)"
+question_types:
+  - technical
+  - scenario_based
+  - analytical
+  - problem_solving
+difficulty_distribution:
+  beginner: 20
+  intermediate: 40
+  advanced: 30
+  expert: 10
+execution:
+  max_concurrent_requests: 8
+  request_timeout_seconds: 180.0
+  max_retries: 5
+  enable_similarity_dedup: false
+  max_question_regeneration_attempts: 5
+custom_instructions: >-
+  Ground every question and answer strictly in SOURCE CONTEXT (cveID, vendorProject,
+  product, cwes, dueDate, knownRansomwareCampaignUse, forensicTriage, requiredAction).
+  Use CWE identifiers exactly as written and NEVER invent or guess CWE titles/definitions,
+  CVEs, patch versions, or CVSS scores not present in SOURCE CONTEXT. If details such as
+  specific patch versions, CWE titles, or exploit signatures are absent from SOURCE CONTEXT,
+  explicitly state that they are not provided in the KEV record and defer to vendor instructions.
