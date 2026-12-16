@@ -26,6 +26,10 @@ kaggle_export/
 colab_export/
 lightning_export/
 merged_20k/
+merged_60k/
+corpora_40k/
+generated_datasets_40k_modal/
+.modal*
 DistillKit.zip
 .gravitas/
 

@@ -302,12 +302,25 @@ class BatchExecutionEngine:
                     storage.write_progress(job_dir, self._build_metadata(job_id))
                     return True
 
-                for set_num in pending_set_nums:
-                    if not await _run_one_set(set_num, is_new=False):
-                        return self._build_metadata(job_id)
+                set_queue: list[tuple[int, bool]] = [(sn, False) for sn in pending_set_nums] + [
+                    (sn, True) for sn in range(max_existing_set + 1, config.sets_per_batch + 1)
+                ]
+                set_concurrency = max(1, config.execution.max_concurrent_requests)
+                if set_concurrency == 1:
+                    for set_num, is_new in set_queue:
+                        if not await _run_one_set(set_num, is_new=is_new):
+                            return self._build_metadata(job_id)
+                else:
+                    set_sem = asyncio.Semaphore(set_concurrency)
 
-                for set_num in range(max_existing_set + 1, config.sets_per_batch + 1):
-                    if not await _run_one_set(set_num, is_new=True):
+                    async def _run_bounded(sn: int, is_new_flag: bool) -> bool:
+                        async with set_sem:
+                            return await _run_one_set(sn, is_new=is_new_flag)
+
+                    results = await asyncio.gather(
+                        *(_run_bounded(sn, is_new_flag) for sn, is_new_flag in set_queue)
+                    )
+                    if not all(results):
                         return self._build_metadata(job_id)
 
                 # Stream batch artifacts to disk in O(1) RAM after all sets in the batch finish
@@ -422,11 +435,12 @@ class BatchExecutionEngine:
             self.db.update_batch_status(batch_id, BatchStatus.GENERATING_QUESTIONS)
             self.db.update_set_status(set_id, SetStatus.GENERATING_QUESTIONS)
             try:
-                questions = await q_gen.generate_set(
-                    batch_number=batch_idx,
-                    set_number=set_num,
-                    source_context=source_context,
-                )
+                async with semaphore:
+                    questions = await q_gen.generate_set(
+                        batch_number=batch_idx,
+                        set_number=set_num,
+                        source_context=source_context,
+                    )
             except QuestionValidationError as exc:
                 self.db.update_set_status(set_id, SetStatus.FAILED)
                 self.db.add_log(

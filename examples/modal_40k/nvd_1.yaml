@@ -1,0 +1,43 @@
+domain: "Modern NVD CVE Vulnerability Analysis and Triage (2025-2026)"
+number_of_batches: 15
+sets_per_batch: 125
+questions_per_set: 4
+provider: openai_compatible
+model: "Qwen/Qwen3-14B-AWQ"
+source_file: "../../corpora_40k/nvd_2025_2026.json"
+source_records_per_set: 2
+source_offset: 0
+jsonl_shard_size: 10000
+expected_answer_length: "concise (3-5 clear, technically accurate sentences)"
+question_types:
+  - technical
+  - scenario_based
+  - analytical
+  - problem_solving
+difficulty_distribution:
+  beginner: 20
+  intermediate: 40
+  advanced: 30
+  expert: 10
+output_formats:
+  - jsonl
+provider_config:
+  name: openai_compatible
+  base_url: "http://127.0.0.1:8000/v1"
+  context_length: 4096
+  max_tokens: 1024
+  temperature: 0.5
+  timeout_seconds: 180.0
+  max_retries: 6
+execution:
+  max_concurrent_requests: 16
+  request_timeout_seconds: 180.0
+  max_retries: 6
+  enable_similarity_dedup: false
+  allow_private_network_endpoints: true
+custom_instructions: >-
+  Ground every question and answer strictly in SOURCE CONTEXT (exact CVE IDs, CWE identifiers,
+  affected components, and vulnerability descriptions). Cite exact CVE and CWE IDs as written.
+  NEVER invent or guess CVEs, CVSS numeric scores, severity labels, patch versions, affected
+  versions not stated, or external URLs. If patch versions, CVSS scores, or exploit details are
+  absent from SOURCE CONTEXT, explicitly state they are not provided in the NVD record.

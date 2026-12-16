@@ -1,103 +1,116 @@
 {
-  "generated_at": "2026-12-15T19:39:55.652180+00:00",
-  "input_dir": "kaggle=C:\\Users\\Meet_Dagade\\DistillKit\\kaggle_outputs, groq=C:\\Users\\Meet_Dagade\\DistillKit\\.distillkit_groq\\shard_1, pool=C:\\Users\\Meet_Dagade\\DistillKit\\generated_datasets_pool, gap_pool=C:\\Users\\Meet_Dagade\\DistillKit\\generated_datasets_gap_api",
-  "output_dir": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_20k",
-  "source_jsonl_files_merged": 95,
-  "raw_records_seen": 25100,
-  "malformed_json_skipped": 0,
-  "duplicate_questions_removed": 1600,
-  "empty_questions_removed": 0,
-  "incomplete_or_failed_skipped": 40,
-  "total_merged_records": 23460,
-  "average_answer_length_chars": 519.07,
-  "source_breakdown": {
-    "kaggle_0": {
-      "raw": 6052,
-      "kept": 5059,
-      "duplicates": 986,
-      "rejected": 7
-    },
-    "kaggle_1": {
-      "raw": 6528,
-      "kept": 6211,
-      "duplicates": 305,
-      "rejected": 12
-    },
-    "kaggle_2": {
-      "raw": 5968,
-      "kept": 5649,
-      "duplicates": 308,
-      "rejected": 11
-    },
-    "pool_chunks": {
-      "raw": 3148,
-      "kept": 3141,
-      "duplicates": 0,
-      "rejected": 7
-    },
-    "gap_api_chunks": {
-      "raw": 3384,
-      "kept": 3380,
-      "duplicates": 1,
-      "rejected": 3
-    },
-    "groq_shard_1": {
-      "raw": 20,
-      "kept": 20,
-      "duplicates": 0,
-      "rejected": 0
+  "generated_at": "2026-12-16T21:05:53.916118+00:00",
+  "output_dir": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_60k",
+  "total_records": 60000,
+  "golden_kev_records": 22380,
+  "modal_40k_records": 37620,
+  "average_answer_length_chars": 451.87,
+  "kev_purification": {
+    "raw_rows": 23460,
+    "malformed_skipped": 0,
+    "dropped_allam_2_7b": 288,
+    "dropped_invalid_difficulty": 0,
+    "dropped_short_answer": 3,
+    "dropped_off_kev_cve": 32,
+    "dropped_think_leak": 0,
+    "dropped_duplicate_or_invalid": 0,
+    "clean_available": 23137,
+    "selected": 22380
+  },
+  "modal_40k_ingestion": {
+    "raw_records_seen": 37728,
+    "malformed_json_skipped": 0,
+    "duplicates_removed": 19,
+    "invalid_removed": 89,
+    "think_tag_dropped": 0,
+    "kept_records": 37620,
+    "per_shard": {
+      "attack_1": {
+        "raw": 6488,
+        "kept": 6471,
+        "duplicates": 0,
+        "rejected": 17
+      },
+      "attack_2": {
+        "raw": 6488,
+        "kept": 6464,
+        "duplicates": 19,
+        "rejected": 5
+      },
+      "nvd_1": {
+        "raw": 7012,
+        "kept": 7000,
+        "duplicates": 0,
+        "rejected": 12
+      },
+      "nvd_2": {
+        "raw": 7076,
+        "kept": 7033,
+        "duplicates": 0,
+        "rejected": 43
+      },
+      "owasp_1": {
+        "raw": 5420,
+        "kept": 5413,
+        "duplicates": 0,
+        "rejected": 7
+      },
+      "owasp_2": {
+        "raw": 5244,
+        "kept": 5239,
+        "duplicates": 0,
+        "rejected": 5
+      }
     }
   },
+  "domain_distribution": {
+    "cisa_known_exploited_vulnerabilities_incident_triage": 22380,
+    "mitre_att_ck_enterprise_threat_techniques_and_mitigations": 12935,
+    "modern_nvd_cve_vulnerability_analysis_and_triage_2025_2026": 14033,
+    "owasp_application_security_controls_and_cheat_sheets": 10652
+  },
   "difficulty_distribution": {
-    "advanced": 2195,
-    "beginner": 9942,
-    "easy": 2,
-    "expert": 962,
-    "hard": 2,
-    "intermediate": 10355,
-    "medium": 2
+    "advanced": 7424,
+    "beginner": 13907,
+    "expert": 1664,
+    "intermediate": 37005
   },
   "question_type_distribution": {
-    "advanced": 7,
-    "analytical": 4997,
-    "batch": 7,
-    "comparative": 1,
-    "interactive": 1,
-    "intermediate": 6,
-    "knowledge": 4,
-    "problem_solving": 4300,
-    "scenario": 1,
-    "scenario-based": 4,
-    "scenario_based": 5035,
-    "technical": 9097
+    "advanced": 5,
+    "analytical": 12358,
+    "intermediate": 4,
+    "problem_solving": 7815,
+    "scenario_based": 12193,
+    "technical": 27625
   },
   "teacher_models": {
-    "Qwen/Qwen3-8B-AWQ": 16919,
-    "allam-2-7b": 288,
+    "Qwen/Qwen3-8B-AWQ": 54527,
     "gemini-3-flash-preview": 37,
-    "gemini-3.1-flash-lite-preview": 1267,
-    "gemini-3.5-flash-lite": 1795,
+    "gemini-3.1-flash-lite-preview": 1262,
+    "gemini-3.5-flash-lite": 1789,
     "gemini-flash-lite-latest": 6,
-    "glm-4.7-flash": 607,
+    "glm-4.7-flash": 327,
     "google/gemma-4-26b-a4b-it:free": 32,
     "openai/gpt-oss-120b": 533,
-    "openai/gpt-oss-20b": 268,
-    "qwen/qwen3.8-27b": 699,
-    "qwen/qwen4-35b-a3b": 1009
+    "openai/gpt-oss-20b": 265,
+    "qwen/qwen3.8-27b": 678,
+    "qwen/qwen4-35b-a3b": 544
   },
   "validation": {
     "passed": true,
-    "total_records": 23460,
-    "valid_records": 23460,
+    "total_records": 60000,
+    "valid_records": 60000,
     "invalid_records": 0,
     "duplicate_ids": 0,
     "duplicate_questions": 0,
     "error_count": 0,
-    "warning_count": 6
+    "warning_count": 0,
+    "issues_sample": []
   },
   "artifacts": {
-    "dataset_jsonl": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_20k\\dataset.jsonl",
-    "instruction_format_jsonl": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_20k\\instruction_format.jsonl",
-    "statistics_json": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_20k\\statistics.json"
+    "dataset_jsonl": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_60k\\dataset.jsonl",
+    "instruction_format_jsonl": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_60k\\instruction_format.jsonl",
+    "statistics_json": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_60k\\statistics.json",
+    "audit_report_json": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_60k\\audit_report.json"
   }
 }
