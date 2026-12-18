@@ -6,6 +6,7 @@
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![CI](https://github.com/meetdagade/DistillKit/actions/workflows/ci.yml/badge.svg)](https://github.com/meetdagade/DistillKit/actions/workflows/ci.yml)
 [![Tests: 54 passed](https://img.shields.io/badge/tests-54%20passed-brightgreen)](docs/testing.md)
 [![MCP Server: 17 tools](https://img.shields.io/badge/MCP-17%20tools-7C3AED)](distillkit/mcp/server.py)
 [![Showcase: 60,000 pairs](https://img.shields.io/badge/showcase-60%2C000%20pairs-0EA5E9)](Meet/samples/README.md)
