@@ -7,9 +7,9 @@
    ```
 2. Run linter:
    ```bash
-   ruff check distillkit tests
+   ruff check distillkit tests scripts
    ```
 3. Run tests:
    ```bash
-   pytest -v
+   python -m pytest -m "not real_model" -v
    ```

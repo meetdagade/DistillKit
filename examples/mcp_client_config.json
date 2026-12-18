@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "distillkit": {
-      "command": "C:\\Users\\Meet_Dagade\\DistillKit\\.venv\\Scripts\\distillkit-mcp.exe",
+      "command": "/path/to/DistillKit/.venv/bin/distillkit-mcp",
       "args": [],
       "env": {
         "OLLAMA_HOST": "http://localhost:11434"

@@ -1337,12 +1337,21 @@ def _execute_chunk_for_worker(
         # Lightweight live progress updater while chunk runs
         chunk_stop = threading.Event()
 
-        def _poll_chunk_progress() -> None:
-            while not chunk_stop.wait(5.0):
-                done_now = _query_db_completed_count(db_path, job_id)
-                queue_mgr.update_chunk_progress(chunk_id, done_now, job_id)
+        def _poll_chunk_progress(
+            stop_evt: threading.Event,
+            target_db: Path,
+            target_job: str,
+            target_chunk: str,
+        ) -> None:
+            while not stop_evt.wait(5.0):
+                done_now = _query_db_completed_count(target_db, target_job)
+                queue_mgr.update_chunk_progress(target_chunk, done_now, target_job)
 
-        poller = threading.Thread(target=_poll_chunk_progress, daemon=True)
+        poller = threading.Thread(
+            target=_poll_chunk_progress,
+            args=(chunk_stop, db_path, job_id, chunk_id),
+            daemon=True,
+        )
         poller.start()
 
         async def _run_with_watchdog(resuming: bool = is_resume, prov: Any = provider) -> Any:

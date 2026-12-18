@@ -4,7 +4,7 @@ sets_per_batch: 2
 questions_per_set: 3
 provider: ollama
 model: qwen3:8b
-source_file: "C:/Users/Meet_Dagade/Downloads/known_exploited_vulnerabilities.csv"
+source_file: "../Meet/samples/source/known_exploited_vulnerabilities.csv"
 source_records_per_set: 2
 question_types:
   - technical

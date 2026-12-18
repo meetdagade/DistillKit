@@ -4,7 +4,7 @@ sets_per_batch: 1000000
 questions_per_set: 10
 provider: ollama
 model: qwen3:8b
-source_file: "C:/Users/Meet_Dagade/Downloads/known_exploited_vulnerabilities.csv"
+source_file: "../Meet/samples/source/known_exploited_vulnerabilities.csv"
 # Optional: add NVD CVE feeds, MITRE ATT&CK, or OWASP corpora here or in source_dir
 # source_files: []
 # source_dir: ""

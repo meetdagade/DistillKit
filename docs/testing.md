@@ -5,7 +5,7 @@ DistillKit includes unit tests, deterministic mock integration tests, and option
 ## Run Standard Test Suite (Unit + Mocked Integration + MCP + CLI)
 
 ```bash
-pytest -v
+python -m pytest -m "not real_model" -v
 ```
 
 ## Run Optional Real-Model Ollama Test

@@ -45,16 +45,6 @@ def test_o1_deduplicator_speed_and_bounded_window_at_12k_questions() -> None:
     )
     import hashlib
 
-    templates = [
-        "How does {w1} hardening stop {w2} exploits targeting {w3} in {w4} ({cve})?",
-        "Why is {w2} prioritized under BOD 26-04 when {w1} affects {w4} ({cve})?",
-        "Walk through {w3} forensic triage after {w4} compromise via {w2} ({cve}).",
-        "Compare {w1} controls against {w3} isolation for {w2} flaws in {w4} ({cve}).",
-        "Which CWE-class mistake enables {w1} lateral movement over {w3} ({cve})?",
-        "Evaluate {w4} patch rollback risks when mitigating {w2} in {w1} ({cve}).",
-        "When ransomware abuses {w2}, what {w3} detections catch {w1} on {w4} ({cve})?",
-        "Draft an escalation runbook for {w4} operators facing {w1} and {w2} ({cve}).",
-    ]
     vocab = [
         "kerberos", "oauth", "ebpf", "tls", "dnssec", "hypervisor", "enclave", "bootloader",
         "sandbox", "webhook", "grpc", "redis", "kubernetes", "saml", "ldap", "netflow",

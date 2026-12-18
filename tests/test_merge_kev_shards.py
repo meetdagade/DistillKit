@@ -139,7 +139,13 @@ def test_merge_kev_shards_dedups_reindexes_and_validates(tmp_path: Path) -> None
 
 def test_merge_all_sources_rejects_corrupt_and_reads_sqlite_db(tmp_path: Path) -> None:
     from distillkit.core.config import GenerationConfig
-    from distillkit.core.models import BatchStatus, DatasetRecord, JobStatus, RecordStatus, SetStatus
+    from distillkit.core.models import (
+        BatchStatus,
+        DatasetRecord,
+        JobStatus,
+        RecordStatus,
+        SetStatus,
+    )
     from distillkit.storage.database import Database
     from scripts.merge_kev_shards import merge_all_sources
 

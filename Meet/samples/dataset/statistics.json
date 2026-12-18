@@ -1,6 +1,6 @@
 {
   "generated_at": "2026-12-16T21:05:53.916118+00:00",
-  "output_dir": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_60k",
+  "output_dir": "merged_60k",
   "total_records": 60000,
   "golden_kev_records": 22380,
   "modal_40k_records": 37620,
@@ -108,9 +108,9 @@
     "issues_sample": []
   },
   "artifacts": {
-    "dataset_jsonl": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_60k\\dataset.jsonl",
-    "instruction_format_jsonl": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_60k\\instruction_format.jsonl",
-    "statistics_json": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_60k\\statistics.json",
-    "audit_report_json": "C:\\Users\\Meet_Dagade\\DistillKit\\merged_60k\\audit_report.json"
+    "dataset_jsonl": "merged_60k/dataset.jsonl",
+    "instruction_format_jsonl": "merged_60k/instruction_format.jsonl",
+    "statistics_json": "merged_60k/statistics.json",
+    "audit_report_json": "merged_60k/audit_report.json"
   }
 }

@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "colab_export"
-KEV_CSV_SOURCE = Path("C:/Users/Meet_Dagade/Downloads/known_exploited_vulnerabilities.csv")
+KEV_CSV_SOURCE = ROOT / "Meet" / "samples" / "source" / "known_exploited_vulnerabilities.csv"
 
 INCLUDE_DIRS = ("distillkit", "scripts", "examples")
 INCLUDE_FILES = ("pyproject.toml", "README.md")

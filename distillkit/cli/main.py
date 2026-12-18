@@ -206,7 +206,7 @@ def models(
         found = asyncio.run(reg.discover_models(provider))
     except Exception as exc:
         console.print(f"[red]Error discovering models from {provider}:[/red] {exc}")
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=1) from exc
 
     if not found:
         console.print(f"[yellow]No models found for provider {provider}.[/yellow]")

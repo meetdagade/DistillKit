@@ -7,7 +7,7 @@ source_offset: 1216
 jsonl_shard_size: 5000
 output_formats:
   - jsonl
-source_file: "C:/Users/Meet_Dagade/Downloads/known_exploited_vulnerabilities.csv"
+source_file: "../../Meet/samples/source/known_exploited_vulnerabilities.csv"
 provider: openai_compatible
 model: "qwen/qwen3.8-27b"
 provider_config:

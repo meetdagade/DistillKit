@@ -262,14 +262,21 @@ class BatchExecutionEngine:
                 max_existing_set = self.db.get_max_set_number(batch_id)
                 pending_set_nums: list[int] = [s["set_number"] for s in incomplete_sets]
 
-                async def _run_one_set(set_num: int, is_new: bool) -> bool:
+                async def _run_one_set(
+                    set_num: int,
+                    is_new: bool,
+                    *,
+                    cur_batch_id: str = batch_id,
+                    cur_batch_idx: int = b_idx,
+                    cur_effective_batch: int = effective_batch_num,
+                ) -> bool:
                     if self._check_interrupted(job_id, storage, job_dir):
                         return False
-                    set_id = f"{batch_id}_set_{set_num:03d}"
+                    set_id = f"{cur_batch_id}_set_{set_num:03d}"
                     if is_new:
                         self.db.upsert_set(
                             set_id=set_id,
-                            batch_id=batch_id,
+                            batch_id=cur_batch_id,
                             job_id=job_id,
                             set_number=set_num,
                             status=SetStatus.PENDING,
@@ -277,10 +284,10 @@ class BatchExecutionEngine:
                         )
                     deltas = await self._execute_set(
                         job_id=job_id,
-                        batch_id=batch_id,
+                        batch_id=cur_batch_id,
                         set_id=set_id,
-                        batch_idx=b_idx,
-                        batch_num=effective_batch_num,
+                        batch_idx=cur_batch_idx,
+                        batch_num=cur_effective_batch,
                         set_num=set_num,
                         config=config,
                         q_gen=q_gen,
@@ -289,13 +296,13 @@ class BatchExecutionEngine:
                         source_corpus=source_corpus,
                     )
                     if deltas is None:
-                        self.db.refresh_batch_counts(batch_id)
+                        self.db.refresh_batch_counts(cur_batch_id)
                         self.db.refresh_job_counts(job_id)
                     else:
                         delta_c, delta_f = deltas
                         self.db.increment_counts(
                             job_id=job_id,
-                            batch_id=batch_id,
+                            batch_id=cur_batch_id,
                             completed_delta=delta_c,
                             failed_delta=delta_f,
                         )
@@ -313,9 +320,14 @@ class BatchExecutionEngine:
                 else:
                     set_sem = asyncio.Semaphore(set_concurrency)
 
-                    async def _run_bounded(sn: int, is_new_flag: bool) -> bool:
-                        async with set_sem:
-                            return await _run_one_set(sn, is_new=is_new_flag)
+                    async def _run_bounded(
+                        sn: int,
+                        is_new_flag: bool,
+                        sem: asyncio.Semaphore = set_sem,
+                        runner: Any = _run_one_set,
+                    ) -> bool:
+                        async with sem:
+                            return await runner(sn, is_new=is_new_flag)
 
                     results = await asyncio.gather(
                         *(_run_bounded(sn, is_new_flag) for sn, is_new_flag in set_queue)
