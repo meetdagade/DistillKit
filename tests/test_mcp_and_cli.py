@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -10,6 +11,18 @@ from typer.testing import CliRunner
 from distillkit.cli.main import app
 from distillkit.core.config import AppSettings
 from distillkit.mcp.server import create_mcp_server
+
+
+def _tool_result_text(result: object) -> str:
+    content = getattr(result, "content", result)
+    if isinstance(content, tuple):
+        content = content[0]
+    if not isinstance(content, Sequence) or not content:
+        raise AssertionError("MCP tool result did not contain content")
+    text = getattr(content[0], "text", None)
+    if not isinstance(text, str):
+        raise AssertionError("MCP tool result content did not contain text")
+    return text
 
 
 async def test_mcp_server_tools_resources_and_prompts(tmp_path: Path) -> None:
@@ -63,13 +76,7 @@ async def test_mcp_server_tools_resources_and_prompts(tmp_path: Path) -> None:
             "model": "qwen3:8b",
         },
     )
-    # call_tool returns list[TextContent] or CallToolResult depending on mcp version
-    text = (
-        preview_res.content[0].text
-        if hasattr(preview_res, "content")
-        else preview_res[0].text
-    )
-    preview_data = json.loads(text)
+    preview_data = json.loads(_tool_result_text(preview_res))
     assert preview_data["total_sets"] == 20
     assert preview_data["total_questions"] == 60
 
@@ -83,10 +90,7 @@ async def test_mcp_server_tools_resources_and_prompts(tmp_path: Path) -> None:
             "model": "qwen3:8b",
         },
     )
-    cfg_text = (
-        cfg_res.content[0].text if hasattr(cfg_res, "content") else cfg_res[0].text
-    )
-    cfg_data = json.loads(cfg_text)
+    cfg_data = json.loads(_tool_result_text(cfg_res))
     job_id = cfg_data["job_id"]
     assert cfg_data["status"] == "CONFIGURED"
 
@@ -94,31 +98,16 @@ async def test_mcp_server_tools_resources_and_prompts(tmp_path: Path) -> None:
     start_no_confirm = await server.call_tool(
         "start_generation", {"job_id": job_id, "confirm": False}
     )
-    start_text = (
-        start_no_confirm.content[0].text
-        if hasattr(start_no_confirm, "content")
-        else start_no_confirm[0].text
-    )
-    assert json.loads(start_text)["status"] == "confirmation_required"
+    assert json.loads(_tool_result_text(start_no_confirm))["status"] == "confirmation_required"
 
     pull_no_confirm = await server.call_tool(
         "pull_model", {"model": "qwen3:8b", "confirm": False}
     )
-    pull_text = (
-        pull_no_confirm.content[0].text
-        if hasattr(pull_no_confirm, "content")
-        else pull_no_confirm[0].text
-    )
-    assert json.loads(pull_text)["status"] == "confirmation_required"
+    assert json.loads(_tool_result_text(pull_no_confirm))["status"] == "confirmation_required"
 
     # Check get_job_status
     status_res = await server.call_tool("get_job_status", {"job_id": job_id})
-    status_text = (
-        status_res.content[0].text
-        if hasattr(status_res, "content")
-        else status_res[0].text
-    )
-    assert json.loads(status_text)["job_id"] == job_id
+    assert json.loads(_tool_result_text(status_res))["job_id"] == job_id
 
 
 def test_cli_preview_and_init(tmp_path: Path) -> None:

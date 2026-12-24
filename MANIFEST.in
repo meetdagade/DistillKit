@@ -1,0 +1,10 @@
+exclude poetry.lock
+prune generated_datasets*
+prune corpora_*
+prune merged_*
+prune kaggle_*
+prune colab_*
+prune Meet
+prune .venv*
+prune tests
+global-exclude *.zip *.db *.sqlite*
