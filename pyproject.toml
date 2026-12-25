@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "distillkit-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "Modular synthetic dataset generation and knowledge distillation framework with MCP server and CLI."
 readme = "README.md"
 license = { text = "MIT" }
@@ -58,10 +58,11 @@ distillkit = "distillkit.cli.main:app"
 distillkit-mcp = "distillkit.mcp.server:main"
 
 [project.urls]
-Homepage = "https://github.com"
-Repository = "https://github.com"
-Issues = "https://github.com"
-Changelog = "https://github.com"
+Homepage = "https://github.com/meetdagade/DistillKit"
+Repository = "https://github.com/meetdagade/DistillKit"
+Issues = "https://github.com/meetdagade/DistillKit/issues"
+Changelog = "https://github.com/meetdagade/DistillKit/releases"
+
 
 [tool.setuptools.packages.find]
 where = ["."]
