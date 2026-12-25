@@ -12,4 +12,5 @@
 - `distillkit stop JOB_ID` — Mark a job as stopped safely.
 - `distillkit validate JOB_ID` — Run deterministic rule-based validation.
 - `distillkit export JOB_ID` — Export `final_dataset/` JSON, JSONL, and `instruction_format.jsonl`.
+- `distillkit verify-export FINAL_DIR` — Check the [JSONL shard checksums](dataset_formats.md#verifying-an-export) in a local export. Exits 1 on a missing or invalid file or checksum.
 - `distillkit mcp` — Run the MCP stdio server.

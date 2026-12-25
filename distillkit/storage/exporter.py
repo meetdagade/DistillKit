@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
 import tempfile
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from itertools import chain
 from pathlib import Path
 from typing import IO, Any
 
@@ -63,6 +65,52 @@ def atomic_write_text(target_path: Path, content: str, encoding: str = "utf-8") 
 def atomic_write_json(target_path: Path, payload: Any) -> None:
     """Serialize payload as formatted JSON and write atomically."""
     atomic_write_text(target_path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+
+
+def _checksum_line(shard: Path) -> str:
+    """Hash the bytes on disk, including the platform's line endings."""
+    digest = hashlib.sha256()
+    with shard.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return f"{digest.hexdigest()}  {shard.name}\n"
+
+
+def _export_shards(final_dir: Path) -> Iterator[Path]:
+    """Only open numbered shards in this export, never paths from a checksum line."""
+    manifest = json.loads((final_dir / "export_manifest.json").read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise DatasetStorageError("Invalid export_manifest.json")
+    for key, prefix in (
+        ("dataset_shards", "part_"),
+        ("instruction_shards", "instruction_format_part_"),
+    ):
+        names = manifest.get(key)
+        if not isinstance(names, list) or (key == "instruction_shards" and not names):
+            raise DatasetStorageError(f"Invalid {key} in export_manifest.json")
+        for index, name in enumerate(names, start=1):
+            if name != f"{prefix}{index:05d}.jsonl":
+                raise DatasetStorageError(f"Invalid shard name in {key} at index {index}")
+            shard = final_dir / name
+            if shard.is_symlink() or not shard.is_file():
+                raise DatasetStorageError(f"Missing or invalid shard: {name}")
+            yield shard
+
+
+def verify_export_checksums(final_dir: Path) -> int:
+    """Verify each shard listed in export_manifest.json and return the number checked."""
+    count = 0
+    try:
+        with (final_dir / "checksums.sha256").open(encoding="utf-8") as checksums:
+            for shard in _export_shards(final_dir):
+                if next(checksums, None) != _checksum_line(shard):
+                    raise DatasetStorageError(f"Missing or incorrect checksum for {shard.name}")
+                count += 1
+            if next(checksums, None) is not None:
+                raise DatasetStorageError("Unexpected entry in checksums.sha256")
+    except (OSError, ValueError) as exc:
+        raise DatasetStorageError(f"Cannot verify export: {exc}") from exc
+    return count
 
 
 class _JsonlShardStream:
@@ -409,4 +457,7 @@ class DatasetStorage:
             final_dir / "statistics.json",
             statistics.model_dump(mode="json"),
         )
+        with atomic_file_writer(final_dir / "checksums.sha256") as checksums:
+            for shard in chain(full_paths, instr_paths):
+                checksums.write(_checksum_line(shard))
         return final_dir
