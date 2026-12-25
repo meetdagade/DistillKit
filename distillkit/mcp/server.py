@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.fastmcp import FastMCP
 
 from distillkit.core.config import (
     DEFAULT_SETS_PER_BATCH,
@@ -46,15 +46,15 @@ def _parse_output_formats(output_format: list[str] | str | None) -> list[OutputF
     return [OutputFormat(fmt.lower().strip()) for fmt in output_format]
 
 
-def create_mcp_server(settings: AppSettings | None = None) -> MCPServer:
-    """Create and configure the DistillKit MCPServer instance."""
+def create_mcp_server(settings: AppSettings | None = None) -> FastMCP:
+    """Create and configure the DistillKit MCP server."""
     app_settings = settings or AppSettings()
     app_settings.ensure_directories()
     engine = BatchExecutionEngine(app_settings)
     registry = ModelRegistry(app_settings)
     background_tasks: dict[str, asyncio.Task[Any]] = {}
 
-    mcp = MCPServer(
+    mcp = FastMCP(
         "distillkit",
         instructions=(
             "DistillKit synthetic dataset generation & knowledge distillation server. "

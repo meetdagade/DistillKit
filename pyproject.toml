@@ -3,7 +3,7 @@ requires = ["setuptools>=69.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "distillkit"
+name = "distillkit-mcp"
 version = "0.1.0"
 description = "Modular synthetic dataset generation and knowledge distillation framework with MCP server and CLI."
 readme = "README.md"
@@ -23,14 +23,17 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Operating System :: OS Independent",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
     "pydantic>=2.7.0",
     "httpx>=0.27.0",
     "typer>=0.12.0",
     "rich>=13.7.0",
-    "mcp>=1.0.0",
+    "mcp>=1.9.4,<2.0.0",
     "pyyaml>=6.0.1",
 ]
 
@@ -53,6 +56,12 @@ dev = [
 [project.scripts]
 distillkit = "distillkit.cli.main:app"
 distillkit-mcp = "distillkit.mcp.server:main"
+
+[project.urls]
+Homepage = "https://github.com"
+Repository = "https://github.com"
+Issues = "https://github.com"
+Changelog = "https://github.com"
 
 [tool.setuptools.packages.find]
 where = ["."]
