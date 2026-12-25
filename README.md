@@ -129,6 +129,7 @@ distillkit status <JOB_ID>
 distillkit resume <JOB_ID>
 distillkit validate <JOB_ID>
 distillkit export <JOB_ID>
+distillkit verify-export <PATH_TO_FINAL_DATASET>
 ```
 
 See [`docs/cli_reference.md`](docs/cli_reference.md) and [`docs/configuration.md`](docs/configuration.md) for full options.
@@ -182,8 +183,10 @@ generated_datasets/<domain>/job_<job_id>/
 │   └── dataset.jsonl
 └── final_dataset/
     ├── dataset.json
-    ├── part_01.jsonl                  # Sharded JSONL exports (50,000 rows/shard)
-    ├── instruction_format_part_01.jsonl
+    ├── part_00001.jsonl               # Sharded JSONL exports (50,000 rows/shard)
+    ├── instruction_format_part_00001.jsonl
+    ├── export_manifest.json
+    ├── checksums.sha256               # SHA-256 of each numbered JSONL shard
     └── statistics.json
 ```
 
