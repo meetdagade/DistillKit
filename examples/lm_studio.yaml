@@ -1,0 +1,8 @@
+domain: Mechanical drawing
+number_of_batches: 1
+questions_per_set: 2
+model: replace-with-an-id-from-the-model-list
+provider: openai_compatible
+provider_config:
+  name: openai_compatible
+  preset: lm_studio

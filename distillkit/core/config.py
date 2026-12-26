@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -44,6 +44,7 @@ class ProviderConfig(BaseModel):
     """Configuration for a model inference provider."""
 
     name: str = Field(default="ollama", min_length=1)
+    preset: Literal["lm_studio"] | None = None
     base_url: str | None = None
     api_key_env: str | None = None
     api_key: str | None = Field(default=None, exclude=True)

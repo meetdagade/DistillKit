@@ -2,6 +2,25 @@
 
 DistillKit jobs are configured via `GenerationConfig` (YAML, JSON, CLI flags, or MCP `configure_dataset`).
 
+## LM Studio
+
+Start the LM Studio server and check its model list without generating text.
+
+```sh
+distillkit models --provider openai_compatible --preset lm_studio
+```
+
+Copy a returned identifier into [the example job](../examples/lm_studio.yaml).
+An empty list means the server answered but advertised no models. Listing a
+model does not verify generation.
+
+The preset uses [LM Studio's OpenAI-compatible API](https://lmstudio.ai/docs/developer/openai-compat)
+at `http://localhost:1234/v1`. Set `LM_STUDIO_BASE_URL` to a remote base URL including
+`/v1` to use the same server for discovery and generation. An explicit
+`provider_config.base_url` takes precedence for that job. If authentication is
+enabled, set `LM_STUDIO_API_KEY` or specify your own `api_key_env` in the job.
+The preset does not inherit `OPENAI_BASE_URL` or `OPENAI_API_KEY`.
+
 ## Key Fields
 
 - `domain`: Target subject domain (any string).

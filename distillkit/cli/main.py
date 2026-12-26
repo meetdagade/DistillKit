@@ -198,12 +198,19 @@ def providers() -> None:
 @app.command()
 def models(
     provider: str = typer.Option("ollama", help="Provider name (ollama, openai_compatible, gemini, huggingface)."),
+    preset: str | None = typer.Option(None, help="Use lm_studio with the openai_compatible provider."),
 ) -> None:
     """List available models from a provider."""
+    if preset is not None and (provider != "openai_compatible" or preset != "lm_studio"):
+        raise typer.BadParameter("Use --provider openai_compatible --preset lm_studio.")
     settings = AppSettings()
     reg = ModelRegistry(settings)
     try:
-        found = asyncio.run(reg.discover_models(provider))
+        if preset:
+            config = ProviderConfig(name=provider, preset="lm_studio")
+            found = asyncio.run(reg.get_provider(provider, config).list_models())
+        else:
+            found = asyncio.run(reg.discover_models(provider))
     except Exception as exc:
         console.print(f"[red]Error discovering models from {provider}:[/red] {exc}")
         raise typer.Exit(code=1) from exc

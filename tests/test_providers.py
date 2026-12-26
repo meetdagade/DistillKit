@@ -101,6 +101,83 @@ async def test_openai_compatible_provider(monkeypatch: pytest.MonkeyPatch) -> No
     assert res.content == "hello"
 
 
+async def test_lm_studio_local_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "unrelated-test-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://unrelated.example/v1")
+    monkeypatch.delenv("LM_STUDIO_BASE_URL", raising=False)
+    monkeypatch.delenv("LM_STUDIO_API_KEY", raising=False)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert str(request.url) == "http://localhost:1234/v1/models"
+        assert "authorization" not in request.headers
+        return httpx.Response(200, json={"data": [{"id": "local-demo"}]})
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_async_client(handler))
+    config = ProviderConfig(name="openai_compatible", preset="lm_studio")
+    provider = ModelRegistry().get_provider("openai_compatible", config)
+    assert [model.identifier for model in await provider.list_models()] == ["local-demo"]
+
+
+async def test_lm_studio_remote_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LM_STUDIO_BASE_URL", "http://localhost:1234/v1")
+    monkeypatch.setenv("LM_STUDIO_API_KEY", "test-studio-token")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://studio.example/proxy/v1/models"
+        assert request.headers["authorization"] == "Bearer test-studio-token"
+        return httpx.Response(401)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_async_client(handler))
+    config = ProviderConfig(
+        name="openai_compatible", preset="lm_studio", base_url="https://studio.example/proxy/v1/"
+    )
+    with pytest.raises(ProviderConnectionError, match="401"):
+        await OpenAICompatibleProvider(config).list_models()
+
+
+async def test_lm_studio_generation_with_custom_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LM_STUDIO_BASE_URL", "https://studio.example/v1/")
+    monkeypatch.setenv("LM_STUDIO_API_KEY", "unused-test-key")
+    monkeypatch.setenv("CUSTOM_STUDIO_TOKEN", "explicit-test-token")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert str(request.url) == "https://studio.example/v1/chat/completions"
+        assert request.headers["authorization"] == "Bearer explicit-test-token"
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}]}
+        )
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_async_client(handler))
+    config = ProviderConfig(
+        name="openai_compatible", preset="lm_studio", api_key_env="CUSTOM_STUDIO_TOKEN"
+    )
+    provider = OpenAICompatibleProvider(config)
+    result = await provider.generate("tiny-demo", [{"role": "user", "content": "hi"}])
+    assert result.content == "hello"
+
+
+def test_lm_studio_model_list_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from distillkit.cli.main import app
+
+    monkeypatch.setenv("LM_STUDIO_BASE_URL", "https://studio.example/v1/")
+    monkeypatch.delenv("LM_STUDIO_API_KEY", raising=False)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://studio.example/v1/models"
+        return httpx.Response(200, json={"data": [{"id": "tiny-demo"}]})
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_async_client(handler))
+    args = ["models", "--provider", "openai_compatible", "--preset", "lm_studio"]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert "tiny-demo" in result.output
+    assert CliRunner().invoke(app, ["models", "--preset", "lm_studio"]).exit_code == 2
+
+
 async def test_openai_auth_error(monkeypatch: pytest.MonkeyPatch) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(401, json={"error": "unauthorized"})
