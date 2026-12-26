@@ -11,6 +11,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import IO, Any
 
+import yaml
+
 from distillkit.core.config import GenerationConfig
 from distillkit.core.exceptions import DatasetStorageError
 from distillkit.core.models import (
@@ -63,6 +65,36 @@ def atomic_write_text(target_path: Path, content: str, encoding: str = "utf-8") 
 def atomic_write_json(target_path: Path, payload: Any) -> None:
     """Serialize payload as formatted JSON and write atomically."""
     atomic_write_text(target_path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+
+
+def _dataset_card(manifest: dict[str, Any]) -> str:
+    """Keep the two row schemas separate and exclude single-file aliases."""
+    configs = []
+    rows = []
+    for name, paths, count in (
+        ("records", manifest["dataset_shards"], manifest["total_records"]),
+        ("instructions", manifest["instruction_shards"], manifest["instruction_records"]),
+    ):
+        if not paths:
+            continue
+        rows.append(f"| {name} | {count} | {len(paths)} |")
+        if count:
+            configs.append({
+                "config_name": name,
+                "data_files": [{"split": "train", "path": paths}],
+            })
+    metadata: dict[str, Any] = {"tags": ["synthetic"]}
+    if configs:
+        configs[-1]["default"] = True
+        metadata["configs"] = configs
+    header = yaml.safe_dump(metadata, sort_keys=False)
+    return (
+        f"---\n{header}---\n\n# DistillKit dataset\n\n"
+        "The records view includes every exported question. The instructions view "
+        "contains only completed questions with a nonempty answer.\n\n"
+        "| View | Rows | JSONL shards |\n| --- | ---: | ---: |\n"
+        + "\n".join(rows) + "\n"
+    )
 
 
 class _JsonlShardStream:
@@ -405,6 +437,7 @@ class DatasetStorage:
             "instruction_shards": [p.name for p in instr_paths],
         }
         atomic_write_json(final_dir / "export_manifest.json", manifest)
+        atomic_write_text(final_dir / "README.md", _dataset_card(manifest))
         atomic_write_json(
             final_dir / "statistics.json",
             statistics.model_dump(mode="json"),

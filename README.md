@@ -131,6 +131,8 @@ distillkit validate <JOB_ID>
 distillkit export <JOB_ID>
 ```
 
+Each export regenerates `final_dataset/README.md` from the shard manifest. The Hugging Face dataset card lists row and shard counts. Its [dataset configurations](https://huggingface.co/docs/hub/datasets-manual-configuration) keep full records separate from instruction pairs and select the instructions by default when available. Keep any hand-written notes outside the export folder.
+
 See [`docs/cli_reference.md`](docs/cli_reference.md) and [`docs/configuration.md`](docs/configuration.md) for full options.
 
 ## Cloud & Parallel Runners
