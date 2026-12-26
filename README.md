@@ -2,13 +2,13 @@
 
 # DistillKit
 
-**Local-first and cloud-scalable synthetic knowledge distillation framework with a Typer CLI and 17-tool MCP server.**
+**Local-first and cloud-scalable synthetic knowledge distillation framework with a Typer CLI and 18-tool MCP server.**
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![CI](https://github.com/meetdagade/DistillKit/actions/workflows/ci.yml/badge.svg)](https://github.com/meetdagade/DistillKit/actions/workflows/ci.yml)
 [![Tests: 54 passed](https://img.shields.io/badge/tests-54%20passed-brightgreen)](docs/testing.md)
-[![MCP Server: 17 tools](https://img.shields.io/badge/MCP-17%20tools-7C3AED)](distillkit/mcp/server.py)
+[![MCP Server: 18 tools](https://img.shields.io/badge/MCP-18%20tools-7C3AED)](distillkit/mcp/server.py)
 [![Showcase: 60,000 pairs](https://img.shields.io/badge/showcase-60%2C000%20pairs-0EA5E9)](Meet/samples/README.md)
 
 [Features](#features) · [Architecture](#architecture) · [60k Showcase](#60k-showcase) · [Quick Start](#quick-start) · [Cloud & Parallel Runners](#cloud--parallel-runners) · [MCP Server](#mcp-server) · [Testing](#testing)
@@ -48,7 +48,7 @@ distillkit/
 ├── generators/  # QuestionGenerator, AnswerGenerator, QuestionDeduplicator, JSON extraction
 ├── validators/  # Deterministic & optional model-assisted DatasetValidator
 ├── storage/     # SQLite Database & O(1)-RAM atomic sharded DatasetStorage exporter
-├── mcp/         # Official Python MCP SDK server (17 tools, 6 resources, 5 prompts)
+├── mcp/         # Official Python MCP SDK server (18 tools, 6 resources, 5 prompts)
 ├── cli/         # Standalone Typer + Rich CLI
 └── utils/       # Secret-redacting logging, SSRF URL validation, safe path resolution
 ```
@@ -149,7 +149,7 @@ Production orchestration scripts under [`scripts/`](scripts/) scale DistillKit a
 
 ## MCP Server
 
-DistillKit exposes **17 MCP tools**, **6 read-only resources**, and **5 prompt templates** over `stdio` via [`distillkit/mcp/server.py`](distillkit/mcp/server.py) (`distillkit-mcp` or `distillkit mcp`).
+DistillKit exposes **18 MCP tools**, **6 read-only resources**, and **5 prompt templates** over `stdio` via [`distillkit/mcp/server.py`](distillkit/mcp/server.py) (`distillkit-mcp` or `distillkit mcp`).
 
 **Linux / macOS (`claude_desktop_config.json` / Cursor MCP config):**
 
