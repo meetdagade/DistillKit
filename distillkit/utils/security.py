@@ -12,6 +12,7 @@ from distillkit.core.exceptions import SecurityError
 
 _SECRET_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"(sk-ant-[A-Za-z0-9_-]{12,})"), "[REDACTED]"),
     (re.compile(r"(sk-or-[A-Za-z0-9_-]{12,})"), "[REDACTED]"),
     (re.compile(r"(nvapi-[A-Za-z0-9_-]{12,})"), "[REDACTED]"),
     (re.compile(r"(sk-[A-Za-z0-9_-]{12,})"), "[REDACTED]"),
@@ -28,7 +29,7 @@ _SECRET_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     ),
     (
         re.compile(
-            r"([\"']?(?:api_key|apikey|x-goog-api-key|token|secret|password|authorization)[\"']?\s*[:=]\s*[\"']?)([^\"'\s,}]+)",
+            r"([\"']?(?:api_key|apikey|x-api-key|x-goog-api-key|token|secret|password|authorization)[\"']?\s*[:=]\s*[\"']?)([^\"'\s,}]+)",
             re.IGNORECASE,
         ),
         r"\1[REDACTED]",

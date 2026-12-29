@@ -427,3 +427,127 @@ def test_registry_supports_gemini_and_secret_redaction() -> None:
     )
     assert "gsk_1234567890abcdef" not in redacted
     assert "AQ.Ab8SecretToken1234567890" not in redacted
+
+
+async def test_anthropic_provider_200_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    from distillkit.providers.anthropic import AnthropicProvider
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-test-secret-1234567890")
+    captured_headers: dict[str, str] = {}
+    captured_payload: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_headers.update(dict(request.headers))
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200,
+                json={"data": [{"id": "claude-3-5-sonnet-20241022", "display_name": "Claude 3.5 Sonnet"}]},
+            )
+        if request.url.path.endswith("/messages"):
+            captured_payload.update(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(
+                200,
+                json={
+                    "id": "msg_123",
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Hello from Claude"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 12, "output_tokens": 5},
+                },
+            )
+        return httpx.Response(404)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_async_client(handler))
+    provider = AnthropicProvider(ProviderConfig(name="anthropic"))
+
+    assert await provider.check_connection() is True
+    assert captured_headers.get("x-api-key") == "sk-ant-api03-test-secret-1234567890"
+    assert captured_headers.get("anthropic-version") == "2023-06-01"
+
+    models = await provider.list_models()
+    assert len(models) == 1
+    assert models[0].identifier == "claude-3-5-sonnet-20241022"
+
+    result = await provider.generate(
+        "claude-3-5-sonnet-20241022",
+        [
+            {"role": "system", "content": "Be concise."},
+            {"role": "user", "content": "Hi"},
+        ],
+    )
+    assert result.content == "Hello from Claude"
+    assert result.provider == "anthropic"
+    assert result.prompt_tokens == 12
+    assert result.completion_tokens == 5
+    assert captured_payload["system"] == "Be concise."
+    assert captured_payload["messages"] == [{"role": "user", "content": "Hi"}]
+
+
+async def test_anthropic_provider_rate_limit_429(monkeypatch: pytest.MonkeyPatch) -> None:
+    from distillkit.providers.anthropic import AnthropicProvider
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-test-secret-1234567890")
+    attempts = 0
+
+    async def fake_sleep(_seconds: float) -> None:
+        return None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(
+            429,
+            headers={"Retry-After": "1"},
+            json={"type": "error", "error": {"type": "rate_limit_error", "message": "Rate limited"}},
+        )
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_async_client(handler))
+    monkeypatch.setattr("distillkit.providers.anthropic.asyncio.sleep", fake_sleep)
+
+    provider = AnthropicProvider(ProviderConfig(name="anthropic", max_retries=2))
+    with pytest.raises(ModelGenerationError) as exc_info:
+        await provider.generate("claude-3-5-sonnet-20241022", [{"role": "user", "content": "hi"}])
+
+    assert attempts == 3
+    assert exc_info.value.details.get("error_code") == "rate_limit_exhausted"
+    assert exc_info.value.details.get("status_code") == 429
+
+
+async def test_anthropic_provider_malformed_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    from distillkit.providers.anthropic import AnthropicProvider
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-test-secret-1234567890")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"{not-valid-json")
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_async_client(handler))
+    provider = AnthropicProvider(ProviderConfig(name="anthropic", max_retries=0))
+
+    with pytest.raises(ModelGenerationError) as exc_info:
+        await provider.generate("claude-3-5-sonnet-20241022", [{"role": "user", "content": "hi"}])
+
+    assert exc_info.value.details.get("error_code") == "malformed_json"
+
+
+def test_registry_supports_anthropic_and_sk_ant_redaction(monkeypatch: pytest.MonkeyPatch) -> None:
+    from distillkit.providers.anthropic import AnthropicProvider
+    from distillkit.utils.security import redact_secrets
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    registry = ModelRegistry()
+    assert "anthropic" in registry.SUPPORTED_PROVIDERS
+    provider = registry.get_provider(
+        "anthropic",
+        ProviderConfig(name="anthropic", api_key="sk-ant-should-be-ignored-if-not-in-env"),
+    )
+    assert isinstance(provider, AnthropicProvider)
+    assert provider._resolve_key() == ""
+
+    redacted = redact_secrets(
+        "Error with sk-ant-api03-secretkey123456 and x-api-key: my-secret-header-val"
+    )
+    assert "sk-ant-api03-secretkey123456" not in redacted
+    assert "my-secret-header-val" not in redacted
+

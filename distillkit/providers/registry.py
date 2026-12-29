@@ -5,6 +5,7 @@ from __future__ import annotations
 from distillkit.core.config import AppSettings, ProviderConfig
 from distillkit.core.exceptions import ConfigurationError
 from distillkit.core.models import ModelInfo
+from distillkit.providers.anthropic import AnthropicProvider
 from distillkit.providers.base import BaseModelProvider
 from distillkit.providers.custom_http import CustomHTTPProvider
 from distillkit.providers.gemini import GeminiProvider
@@ -21,6 +22,7 @@ class ModelRegistry:
         "huggingface",
         "openai_compatible",
         "gemini",
+        "anthropic",
         "custom_http",
     )
 
@@ -44,6 +46,8 @@ class ModelRegistry:
             return OpenAICompatibleProvider(cfg)
         if name == "gemini":
             return GeminiProvider(cfg)
+        if name == "anthropic":
+            return AnthropicProvider(cfg)
         if name == "huggingface":
             return HuggingFaceProvider(cfg)
         if name == "custom_http":
