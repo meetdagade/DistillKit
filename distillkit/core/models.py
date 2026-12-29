@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 def utc_now() -> datetime:
@@ -130,6 +130,16 @@ class GeneratedAnswer(BaseModel):
     answer: str = Field(min_length=1)
     status: str = "completed"
     teacher_model: str | None = None
+
+
+class DPOPair(BaseModel):
+    """A prompt and its preferred and rejected responses, preserving whitespace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    prompt: str = Field(pattern=r"\S")
+    chosen: str = Field(pattern=r"\S")
+    rejected: str = Field(pattern=r"\S")
 
 
 class DatasetRecord(BaseModel):

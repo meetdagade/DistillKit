@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import tempfile
+import uuid
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -16,6 +17,7 @@ from distillkit.core.exceptions import DatasetStorageError
 from distillkit.core.models import (
     DatasetRecord,
     DatasetStatistics,
+    DPOPair,
     JobMetadata,
     OutputFormat,
     RecordStatus,
@@ -296,6 +298,14 @@ class DatasetStorage:
         a_cm.__exit__(None, None, None)
         q_cm.__exit__(None, None, None)
         return batch_dir
+
+    def export_dpo_pairs(self, pairs: list[DPOPair]) -> Path:
+        """Write validated preference pairs separately from generated job artifacts."""
+        path = self.base_output_dir / f"dpo_pairs_{uuid.uuid4().hex}.jsonl"
+        with atomic_file_writer(path) as handle:
+            for pair in pairs:
+                handle.write(pair.model_dump_json() + "\n")
+        return path
 
     def export_final_dataset(
         self,
