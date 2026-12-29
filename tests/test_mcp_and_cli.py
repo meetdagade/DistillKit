@@ -6,6 +6,8 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
+import pytest
+from mcp.server.fastmcp.exceptions import ToolError
 from typer.testing import CliRunner
 
 from distillkit.cli.main import app
@@ -51,6 +53,7 @@ async def test_mcp_server_tools_resources_and_prompts(tmp_path: Path) -> None:
         "validate_dataset",
         "retry_failed_records",
         "export_dataset",
+        "distillkit_export_dpo_pairs",
         "get_dataset_statistics",
     }
     assert expected_tools.issubset(tool_names)
@@ -108,6 +111,52 @@ async def test_mcp_server_tools_resources_and_prompts(tmp_path: Path) -> None:
     # Check get_job_status
     status_res = await server.call_tool("get_job_status", {"job_id": job_id})
     assert json.loads(_tool_result_text(status_res))["job_id"] == job_id
+
+
+async def test_export_dpo_pairs(tmp_path: Path) -> None:
+    output = tmp_path / "exports"
+    server = create_mcp_server(AppSettings(data_dir=tmp_path / "db", output_directory=output))
+    pairs = [
+        {"prompt": "Say hello", "chosen": "こんにちは", "rejected": "Goodbye"},
+        {"prompt": "Two lines", "chosen": "A\nB", "rejected": 'One "line"'},
+    ]
+
+    result = await server.call_tool("distillkit_export_dpo_pairs", {"pairs": pairs})
+    data = json.loads(_tool_result_text(result))
+    path = Path(data["path"])
+    assert path.parent == output
+    assert path.suffix == ".jsonl"
+    assert data["count"] == len(pairs)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line) for line in lines] == pairs
+
+    # A second export must leave the first preference set intact.
+    await server.call_tool("distillkit_export_dpo_pairs", {"pairs": pairs[:1]})
+    assert len(list(output.glob("*.jsonl"))) == 2
+    assert path.read_text(encoding="utf-8").splitlines() == lines
+
+
+@pytest.mark.parametrize(
+    "pairs",
+    [
+        [],
+        [{"prompt": "P", "chosen": "A"}],
+        [{"prompt": "P", "chosen": 3, "rejected": "B"}],
+        [{"prompt": "  ", "chosen": "A", "rejected": "B"}],
+        [
+            {"prompt": "P", "chosen": "A", "rejected": "B"},
+            {"prompt": "P", "chosen": "A", "rejected": "B", "extra": True},
+        ],
+    ],
+)
+async def test_invalid_dpo_pairs_do_not_publish_a_file(
+    tmp_path: Path, pairs: list[dict[str, object]]
+) -> None:
+    output = tmp_path / "exports"
+    server = create_mcp_server(AppSettings(data_dir=tmp_path / "db", output_directory=output))
+    with pytest.raises(ToolError, match="validation error"):
+        await server.call_tool("distillkit_export_dpo_pairs", {"pairs": pairs})
+    assert not list(output.iterdir())
 
 
 def test_cli_preview_and_init(tmp_path: Path) -> None:

@@ -6,9 +6,10 @@ import asyncio
 import itertools
 import json
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from mcp.server.fastmcp import FastMCP
+from pydantic import Field
 
 from distillkit.core.config import (
     DEFAULT_SETS_PER_BATCH,
@@ -18,8 +19,10 @@ from distillkit.core.config import (
     ProviderConfig,
 )
 from distillkit.core.engine import BatchExecutionEngine
-from distillkit.core.models import OutputFormat, QuestionType
+from distillkit.core.exceptions import DatasetStorageError
+from distillkit.core.models import DPOPair, OutputFormat, QuestionType
 from distillkit.providers import ModelRegistry, OllamaProvider
+from distillkit.storage.exporter import DatasetStorage
 
 
 def _parse_difficulty(difficulty_distribution: dict[str, int] | None) -> DifficultyDistribution:
@@ -325,6 +328,18 @@ def create_mcp_server(settings: AppSettings | None = None) -> FastMCP:
             }
         except Exception as exc:
             return {"error": str(exc), "job_id": job_id}
+
+    @mcp.tool()
+    async def distillkit_export_dpo_pairs(
+        pairs: Annotated[list[DPOPair], Field(min_length=1)],
+    ) -> dict[str, Any]:
+        """Validate prompt/chosen/rejected pairs and write a new JSONL file without a model."""
+        try:
+            storage = DatasetStorage(app_settings.output_directory)
+            path = await asyncio.to_thread(storage.export_dpo_pairs, pairs)
+            return {"path": str(path), "count": len(pairs)}
+        except (OSError, DatasetStorageError) as exc:
+            return {"error": str(exc)}
 
     @mcp.tool()
     async def get_dataset_statistics(job_id: str) -> dict[str, Any]:
