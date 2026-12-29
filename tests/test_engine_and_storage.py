@@ -182,6 +182,13 @@ async def test_acceptance_config_two_batches_sixty_questions(tmp_path: Path) -> 
     stats = json.loads((final_dir / "statistics.json").read_text(encoding="utf-8"))
     assert stats["completed_records"] == 60
     assert stats["failed_records"] == 0
+    assert stats["token_usage"] == {
+        "responses": 80,
+        "prompt_tokens": None,
+        "completion_tokens": None,
+        "prompt_responses": 0,
+        "completion_responses": 0,
+    }
 
 
 async def test_pause_resume_and_retry_failed(tmp_path: Path) -> None:

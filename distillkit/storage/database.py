@@ -17,6 +17,7 @@ from distillkit.core.models import (
     JobStatus,
     RecordStatus,
     SetStatus,
+    TokenUsage,
 )
 from distillkit.generators.deduplication import (
     hash_normalized_question,
@@ -133,6 +134,19 @@ MIGRATIONS: list[tuple[int, str]] = [
             ON records(batch_id, set_number, record_id);
         CREATE INDEX IF NOT EXISTS idx_records_set_id ON records(set_id);
         CREATE INDEX IF NOT EXISTS idx_records_batch_status ON records(batch_id, status);
+        """,
+    ),
+    (
+        3,
+        """
+        CREATE TABLE IF NOT EXISTS job_token_usage (
+            job_id TEXT PRIMARY KEY REFERENCES jobs(job_id) ON DELETE CASCADE,
+            responses INTEGER NOT NULL,
+            prompt_tokens INTEGER NOT NULL,
+            completion_tokens INTEGER NOT NULL,
+            prompt_responses INTEGER NOT NULL,
+            completion_responses INTEGER NOT NULL
+        );
         """,
     ),
 ]
@@ -680,6 +694,46 @@ class Database:
                 "SELECT question FROM records WHERE job_id = ?", (job_id,)
             ).fetchall()
             return [row["question"] for row in rows]
+
+    def record_token_usage(
+        self, job_id: str, prompt_tokens: int | None, completion_tokens: int | None
+    ) -> None:
+        """Atomically accumulate a response, retaining one row per job."""
+        with self.connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO job_token_usage (
+                    job_id, responses, prompt_tokens, completion_tokens,
+                    prompt_responses, completion_responses
+                ) VALUES (?, 1, ?, ?, ?, ?)
+                ON CONFLICT(job_id) DO UPDATE SET
+                    responses = responses + 1,
+                    prompt_tokens = prompt_tokens + excluded.prompt_tokens,
+                    completion_tokens = completion_tokens + excluded.completion_tokens,
+                    prompt_responses = prompt_responses + excluded.prompt_responses,
+                    completion_responses = completion_responses + excluded.completion_responses
+                """,
+                (
+                    job_id,
+                    prompt_tokens or 0,
+                    completion_tokens or 0,
+                    prompt_tokens is not None,
+                    completion_tokens is not None,
+                ),
+            )
+
+    def get_token_usage(self, job_id: str) -> TokenUsage:
+        with self.connection() as conn:
+            row = conn.execute(
+                """
+                SELECT responses, prompt_responses, completion_responses,
+                       CASE WHEN prompt_responses > 0 THEN prompt_tokens END AS prompt_tokens,
+                       CASE WHEN completion_responses > 0 THEN completion_tokens END AS completion_tokens
+                FROM job_token_usage WHERE job_id = ?
+                """,
+                (job_id,),
+            ).fetchone()
+        return TokenUsage(**dict(row)) if row else TokenUsage()
 
     def get_record_statistics(self, job_id: str) -> dict[str, Any]:
         """Compute record count, retry, and length averages purely via SQL aggregation."""

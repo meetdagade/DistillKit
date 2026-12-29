@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 
 from pydantic import ValidationError
 
@@ -102,8 +103,11 @@ class QuestionGenerator:
         provider: BaseModelProvider,
         config: GenerationConfig,
         deduplicator: QuestionDeduplicator | None = None,
+        *,
+        record_usage: Callable[[int | None, int | None], None] | None = None,
     ) -> None:
         self.provider = provider
+        self.record_usage = record_usage
         self.config = config
         self.deduplicator = deduplicator or QuestionDeduplicator(
             similarity_threshold=config.execution.similarity_threshold,
@@ -162,6 +166,8 @@ class QuestionGenerator:
                     max_tokens=self.config.provider_config.max_tokens,
                     json_mode=True,
                 )
+                if self.record_usage is not None:
+                    self.record_usage(result.prompt_tokens, result.completion_tokens)
                 self.total_duration_seconds += result.duration_seconds
                 raw_obj = extract_json_object(result.content)
                 parsed = QuestionBatchResponse.model_validate(raw_obj)

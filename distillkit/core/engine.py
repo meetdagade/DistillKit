@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -206,8 +207,11 @@ class BatchExecutionEngine:
             db=self.db,
             job_id=job_id,
         )
-        q_gen = QuestionGenerator(active_provider, config, deduplicator=deduplicator)
-        a_gen = AnswerGenerator(active_provider, config)
+        record_usage = partial(self.db.record_token_usage, job_id)
+        q_gen = QuestionGenerator(
+            active_provider, config, deduplicator=deduplicator, record_usage=record_usage
+        )
+        a_gen = AnswerGenerator(active_provider, config, record_usage=record_usage)
         semaphore = asyncio.Semaphore(config.execution.max_concurrent_requests)
         source_corpus = (
             StreamingSourceCorpus(
@@ -557,7 +561,9 @@ class BatchExecutionEngine:
             config.provider_config,
             allow_private_network=config.execution.allow_private_network_endpoints,
         )
-        a_gen = AnswerGenerator(active_provider, config)
+        a_gen = AnswerGenerator(
+            active_provider, config, record_usage=partial(self.db.record_token_usage, job_id)
+        )
         semaphore = asyncio.Semaphore(config.execution.max_concurrent_requests)
         source_corpus = (
             StreamingSourceCorpus(
@@ -724,6 +730,7 @@ class BatchExecutionEngine:
         return DatasetStatistics(
             job_id=job_id,
             domain=config.domain,
+            token_usage=self.db.get_token_usage(job_id),
             total_questions_generated=rec_stats["total_records"],
             total_answers_generated=rec_stats["completed_records"],
             completed_records=rec_stats["completed_records"],
