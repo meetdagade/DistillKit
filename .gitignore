@@ -48,6 +48,14 @@ Thumbs.db
 
 # Local application notes
 GITHUB_STUDENT_PACK_DRAFT.md
+Q1_AND_CLAUDE_SYNC_REPORT.md
+
+# Q1 submission, sealed keys, and local experiments (never commit)
+*SEALED_KEY*
+q1_emse_submission/
+experiments_v2/
+baseline_20261225/
+DistillKit_Q1_Staging/
 
 # Testing
 .pytest_cache/
