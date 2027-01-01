@@ -77,10 +77,13 @@ class OpenAICompatibleProvider(BaseModelProvider):
 
     def __init__(self, config: ProviderConfig | None = None) -> None:
         self.config = config or ProviderConfig(name="openai_compatible")
-        self.base_url = (
-            self.config.base_url
-            or os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
-        ).rstrip("/")
+        if self.config.preset == "lm_studio":
+            default_url = os.environ.get("LM_STUDIO_BASE_URL") or "http://localhost:1234/v1"
+            if not self.config.api_key_env and self.config.api_key is None:
+                self.config = self.config.model_copy(update={"api_key_env": "LM_STUDIO_API_KEY"})
+        else:
+            default_url = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
+        self.base_url = (self.config.base_url or default_url).rstrip("/")
 
     def _compute_backoff(self, attempt: int, retry_after: float | None = None) -> float:
         if retry_after is not None:
@@ -90,7 +93,9 @@ class OpenAICompatibleProvider(BaseModelProvider):
         return base + random.uniform(0.0, self._JITTER_MAX_SECONDS)
 
     def _headers(self) -> dict[str, str]:
-        api_key = self.config.resolve_api_key() or os.environ.get("OPENAI_API_KEY")
+        api_key = self.config.resolve_api_key()
+        if not api_key and self.config.preset is None:
+            api_key = os.environ.get("OPENAI_API_KEY")
         headers = {"Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
