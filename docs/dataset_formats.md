@@ -7,14 +7,7 @@
 - `dataset.json`: Combined batch records.
 - `dataset.jsonl`: Line-delimited JSON records with full metadata.
 
-## Final Consolidated Exports (`final_dataset/`)
-
-- `dataset.json`: All records across batches.
-- `dataset.jsonl`: Metadata-rich JSONL across all batches.
-- `instruction_format.jsonl`: Clean fine-tuning export containing only completed records in `{"instruction": "...", "output": "..."}` format.
-- `statistics.json`: Counts, averages, duration, token usage, and validation summary.
-
-### Token usage
+## Token usage in `final_dataset/statistics.json`
 
 In `statistics.json`, `token_usage.responses` counts question and answer responses
 returned by the provider, including responses rejected by validation. Each retry
@@ -31,3 +24,10 @@ of three responses report 10 and 0 prompt tokens, the known sum is 10 and
 OpenAI-compatible providers report these counters in `usage`. For Gemini they
 correspond to `usageMetadata.promptTokenCount` and `candidatesTokenCount`.
 They do not include a separate Gemini thinking-token count or estimate cost.
+
+## Final Consolidated Exports (`final_dataset/`)
+
+- `dataset.json`: All records across batches.
+- `dataset.jsonl`: Metadata-rich JSONL across all batches.
+- `instruction_format.jsonl`: Clean fine-tuning export containing only completed records in `{"instruction": "...", "output": "..."}` format.
+- `statistics.json`: Counts, averages, duration, and validation summary.
