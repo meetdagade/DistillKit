@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from typing import Any
 
 from pydantic import ValidationError
@@ -99,8 +100,15 @@ def _flatten_structured_answer(value: Any, *, _depth: int = 0) -> str:
 class AnswerGenerator:
     """Generates and validates teacher-model answers for individual questions."""
 
-    def __init__(self, provider: BaseModelProvider, config: GenerationConfig) -> None:
+    def __init__(
+        self,
+        provider: BaseModelProvider,
+        config: GenerationConfig,
+        *,
+        record_usage: Callable[[int | None, int | None], None] | None = None,
+    ) -> None:
         self.provider = provider
+        self.record_usage = record_usage
         self.config = config
         self.total_duration_seconds: float = 0.0
         self.retry_count: int = 0
@@ -137,6 +145,8 @@ class AnswerGenerator:
                     max_tokens=self.config.provider_config.max_tokens,
                     json_mode=True,
                 )
+                if self.record_usage is not None:
+                    self.record_usage(result.prompt_tokens, result.completion_tokens)
                 self.total_duration_seconds += result.duration_seconds
                 raw_obj = extract_json_object(result.content)
                 if isinstance(raw_obj.get("answer"), (dict, list)):

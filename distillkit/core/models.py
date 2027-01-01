@@ -171,6 +171,16 @@ class JobMetadata(BaseModel):
     updated_at: datetime = Field(default_factory=utc_now)
 
 
+class TokenUsage(BaseModel):
+    """Known token sums and how many generation responses reported each counter."""
+
+    responses: int = 0
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    prompt_responses: int = 0
+    completion_responses: int = 0
+
+
 class DatasetStatistics(BaseModel):
     """Aggregated quality and execution statistics for a job."""
 
@@ -185,4 +195,5 @@ class DatasetStatistics(BaseModel):
     average_question_length: float = 0.0
     average_answer_length: float = 0.0
     total_inference_duration_seconds: float = 0.0
+    token_usage: TokenUsage = Field(default_factory=TokenUsage)
     validation_summary: dict[str, Any] = Field(default_factory=dict)

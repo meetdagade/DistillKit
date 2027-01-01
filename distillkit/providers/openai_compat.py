@@ -307,7 +307,7 @@ class OpenAICompatibleProvider(BaseModelProvider):
         if not choices:
             raise ModelGenerationError("Provider returned empty choices list.")
         content = choices[0].get("message", {}).get("content") or ""
-        usage = data.get("usage", {})
+        usage = data.get("usage") or {}
         return ProviderResult(
             content=content,
             model=model_name,

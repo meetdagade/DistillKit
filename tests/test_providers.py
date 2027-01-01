@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
-from distillkit.core.config import ProviderConfig
+from distillkit.core.config import AppSettings, ExecutionConfig, GenerationConfig, ProviderConfig
+from distillkit.core.engine import BatchExecutionEngine
 from distillkit.core.exceptions import (
     ConfigurationError,
     ModelGenerationError,
@@ -504,3 +506,98 @@ def test_registry_supports_gemini_and_secret_redaction() -> None:
     )
     assert "gsk_1234567890abcdef" not in redacted
     assert "AQ.Ab8SecretToken1234567890" not in redacted
+
+
+@pytest.mark.parametrize("name", ["openai_compatible", "gemini"])
+async def test_job_usage_survives_retry_and_reexport(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from distillkit.providers.gemini import GeminiProvider
+
+    question = {
+        "question_id": "q1",
+        "question": "How are sequences ordered?",
+        "type": "conceptual",
+        "difficulty": "beginner",
+    }
+    responses = iter(
+        [
+            (json.dumps({"questions": [question]}), None),
+            ("invalid answer", (10, 5)),
+            (json.dumps({"question_id": "math_000001", "answer": "By index."}), (0, 0)),
+        ]
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        text, counts = next(responses)
+        if name == "gemini":
+            payload: dict[str, Any] = {"candidates": [{"content": {"parts": [{"text": text}]}}]}
+            if counts is not None:
+                payload["usageMetadata"] = {
+                    "promptTokenCount": counts[0],
+                    "candidatesTokenCount": counts[1],
+                }
+        else:
+            payload = {"choices": [{"message": {"content": text}}]}
+            if counts is not None:
+                payload["usage"] = {"prompt_tokens": counts[0], "completion_tokens": counts[1]}
+        return httpx.Response(200, json=payload)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_async_client(handler))
+    settings = AppSettings(data_dir=tmp_path / "db", output_directory=tmp_path / "out")
+    engine = BatchExecutionEngine(settings)
+    config = GenerationConfig(
+        domain="math",
+        number_of_batches=1,
+        sets_per_batch=1,
+        questions_per_set=1,
+        model="example",
+        provider=name,
+        output_directory=str(settings.output_directory),
+        execution=ExecutionConfig(max_retries=0, retry_delay_seconds=0),
+    )
+    provider_config = ProviderConfig(name=name, base_url="https://api.example.com/v1")
+    provider = (
+        GeminiProvider(provider_config)
+        if name == "gemini"
+        else OpenAICompatibleProvider(provider_config)
+    )
+    job = engine.create_job(config)
+    await engine.run_job(job.job_id, provider=provider)
+    stats = Path(job.output_dir) / "final_dataset" / "statistics.json"
+    initial = json.loads(stats.read_text(encoding="utf-8"))
+    assert initial["failed_records"] == 1
+    assert initial["token_usage"] == {
+        "responses": 2,
+        "prompt_tokens": 10,
+        "completion_tokens": 5,
+        "prompt_responses": 1,
+        "completion_responses": 1,
+    }
+
+    restarted = BatchExecutionEngine(settings)
+    assert (await restarted.retry_failed_records(job.job_id, provider=provider))["recovered"] == 1
+    restarted.export_job(job.job_id)
+    assert json.loads(stats.read_text(encoding="utf-8"))["token_usage"] == {
+        "responses": 3,
+        "prompt_tokens": 10,
+        "completion_tokens": 5,
+        "prompt_responses": 2,
+        "completion_responses": 2,
+    }
+
+
+async def test_null_usage_is_not_a_generation_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": "ok"}}], "usage": None}
+        )
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_async_client(handler))
+    provider = OpenAICompatibleProvider(
+        ProviderConfig(name="openai_compatible", base_url="https://api.example.com/v1")
+    )
+    result = await provider.generate("example", [{"role": "user", "content": "hi"}])
+    assert result.content == "ok"
+    assert result.prompt_tokens is None
+    assert result.completion_tokens is None
