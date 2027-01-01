@@ -396,6 +396,9 @@ class BatchExecutionEngine:
             self.db.add_log(job_id, "ERROR", f"Job failed: {exc}")
             storage.write_progress(job_dir, self._build_metadata(job_id))
             raise BatchExecutionError(f"Job {job_id} failed: {exc}") from exc
+        finally:
+            if deduplicator.rejected_count:
+                self.db.add_duplicate_rejections(job_id, deduplicator.rejected_count)
 
     def _check_interrupted(
         self, job_id: str, storage: DatasetStorage, job_dir: Path

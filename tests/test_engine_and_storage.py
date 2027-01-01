@@ -300,3 +300,86 @@ async def test_single_set_question_validation_error_does_not_abort_job(tmp_path:
     assert any(
         log["level"] == "ERROR" and "Set 2" in log["message"] for log in logs
     )
+
+
+async def test_diff_jobs_across_server_restart(tmp_path: Path) -> None:
+    from distillkit.mcp.server import create_mcp_server
+
+    settings = AppSettings(data_dir=tmp_path / "db", output_directory=tmp_path / "out")
+    engine = BatchExecutionEngine(settings)
+    cfg = GenerationConfig(
+        domain="gardening", model="mock", provider="ollama", number_of_batches=1,
+        sets_per_batch=1, questions_per_set=3, output_directory=str(settings.output_directory),
+        execution=ExecutionConfig(enable_similarity_dedup=False, retry_delay_seconds=0),
+    )
+    for job in ("before", "after"):
+        # DistillKit record IDs use the domain and global index, so use disjoint ranges.
+        offset = 0 if job == "before" else 1
+        engine.create_job(cfg.model_copy(update={"batch_number_offset": offset}), job_id=job)
+        await engine.run_job(job, provider=DeterministicMockProvider())
+
+    with engine.db.connection() as conn:
+        conn.execute("UPDATE records SET question=upper(question), q_hash=NULL WHERE job_id='after'")
+        conn.execute("DELETE FROM records WHERE record_id IN "
+                     "(SELECT record_id FROM records WHERE job_id='after' LIMIT 1)")
+    engine.db.add_duplicate_rejections("after", 2)
+    server = create_mcp_server(settings)
+    _, result = await server.call_tool(
+        "distillkit_diff_jobs", {"baseline_job_id": "before", "candidate_job_id": "after"}
+    )
+    assert result["baseline"]["completed"] == 3
+    assert result["candidate"]["completion_rate"] == 2 / 3
+    assert result["delta"]["completed"] == -1
+    assert result["delta"]["duplicate_rejection_rate"] == 0.5
+    assert result["overlap"] == {
+        "shared": 2, "baseline_only": 1, "candidate_only": 0, "jaccard": 2 / 3
+    }
+
+
+async def test_diff_empty_legacy_and_unknown_jobs(tmp_path: Path) -> None:
+    from distillkit.mcp.server import create_mcp_server
+
+    settings = AppSettings(data_dir=tmp_path / "db", output_directory=tmp_path / "out")
+    engine = BatchExecutionEngine(settings)
+    config = GenerationConfig(domain="gardening", model="mock", provider="ollama",
+                              number_of_batches=1, sets_per_batch=1, questions_per_set=3,
+                              output_directory=str(settings.output_directory))
+    engine.create_job(config, job_id="empty")
+    engine.create_job(config, job_id="legacy")
+    with engine.db.connection() as conn:
+        conn.execute("UPDATE jobs SET duplicate_rejections=NULL WHERE job_id='legacy'")
+    result = engine.db.diff_jobs("empty", "legacy")
+    assert result["baseline"]["duplicate_rejections"] == 0
+    assert result["candidate"]["duplicate_rejections"] is None
+    assert result["delta"]["duplicate_rejection_rate"] is None
+    assert result["overlap"]["jaccard"] is None
+    server = create_mcp_server(settings)
+    _, error = await server.call_tool(
+        "distillkit_diff_jobs", {"baseline_job_id": "empty", "candidate_job_id": "missing"}
+    )
+    assert "missing" in error["error"]
+
+
+async def test_diff_counts_real_generator_rejections(tmp_path: Path) -> None:
+    class RepeatingProvider(DeterministicMockProvider):
+        async def generate(self, *args: Any, **kwargs: Any) -> ProviderResult:
+            response = await super().generate(*args, **kwargs)
+            if self.question_calls == 1 and self.answer_calls == 0:
+                questions = json.loads(response.content)["questions"]
+                questions[1]["question"] = questions[0]["question"]
+                response.content = json.dumps({"questions": questions})
+            return response
+
+    settings = AppSettings(data_dir=tmp_path / "db", output_directory=tmp_path / "out")
+    engine = BatchExecutionEngine(settings)
+    cfg = GenerationConfig(
+        domain="gardening", model="mock", provider="ollama", number_of_batches=1,
+        sets_per_batch=1, questions_per_set=3, output_directory=str(settings.output_directory),
+        execution=ExecutionConfig(enable_similarity_dedup=False, retry_delay_seconds=0),
+    )
+    engine.create_job(cfg, job_id="repeat")
+    await engine.run_job("repeat", provider=RepeatingProvider())
+    result = BatchExecutionEngine(settings).db.diff_jobs("repeat", "repeat")
+    assert result["baseline"]["duplicate_rejections"] == 1
+    assert result["baseline"]["duplicate_rejection_rate"] == 0.25
+    assert result["overlap"]["jaccard"] == 1

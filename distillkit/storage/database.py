@@ -135,6 +135,7 @@ MIGRATIONS: list[tuple[int, str]] = [
         CREATE INDEX IF NOT EXISTS idx_records_batch_status ON records(batch_id, status);
         """,
     ),
+    (3, "ALTER TABLE jobs ADD COLUMN duplicate_rejections INTEGER;"),
 ]
 
 
@@ -218,8 +219,8 @@ class Database:
                 INSERT INTO jobs (
                     job_id, domain, model, provider, total_batches, sets_per_batch,
                     questions_per_set, total_questions, completed_questions, failed_questions,
-                    status, output_dir, config_json, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)
+                    status, output_dir, config_json, created_at, updated_at, duplicate_rejections
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, 0)
                 """,
                 (
                     job_id,
@@ -237,6 +238,75 @@ class Database:
                     now,
                 ),
             )
+
+    def add_duplicate_rejections(self, job_id: str, count: int) -> None:
+        """Accumulate across resumes. Legacy jobs with unknown history stay NULL."""
+        with self.connection() as conn:
+            conn.execute(
+                "UPDATE jobs SET duplicate_rejections = duplicate_rejections + ? WHERE job_id = ?",
+                (count, job_id),
+            )
+
+    def diff_jobs(self, baseline_job_id: str, candidate_job_id: str) -> dict[str, Any]:
+        """Compare two jobs in one read snapshot without loading question text into memory."""
+        with self.connection() as conn:
+            conn.execute("BEGIN")
+            conn.create_function("question_hash", 1, self._compute_q_hash)
+
+            def metrics(job_id: str) -> dict[str, Any]:
+                job = conn.execute(
+                    "SELECT total_questions, duplicate_rejections FROM jobs WHERE job_id = ?",
+                    (job_id,),
+                ).fetchone()
+                if job is None:
+                    raise ValueError(f"Unknown job: {job_id}")
+                total, rejected = job
+                stored, completed, failed = conn.execute(
+                    """SELECT COUNT(*), COUNT(CASE WHEN status = ? THEN 1 END),
+                              COUNT(CASE WHEN status = ? THEN 1 END)
+                       FROM records WHERE job_id = ?""",
+                    (RecordStatus.COMPLETED.value, RecordStatus.FAILED.value, job_id),
+                ).fetchone()
+                attempts = stored + rejected if rejected is not None else None
+                return {
+                    "job_id": job_id, "target": total, "stored": stored,
+                    "completed": completed, "failed": failed,
+                    "completion_rate": completed / total if total else None,
+                    "duplicate_rejections": rejected,
+                    "duplicate_rejection_rate": rejected / attempts if attempts else None,
+                }
+
+            baseline = metrics(baseline_job_id)
+            candidate = metrics(candidate_job_id)
+            # Use distinct normalized questions, even for legacy records without a cached hash.
+            shared, left, right = conn.execute(
+                """
+                WITH membership AS (
+                    SELECT COALESCE(q_hash, question_hash(question)) AS digest,
+                           MAX(job_id = ?) AS in_left, MAX(job_id = ?) AS in_right
+                    FROM records WHERE job_id IN (?, ?)
+                    GROUP BY digest
+                )
+                SELECT COUNT(*) FILTER (WHERE in_left AND in_right),
+                       COUNT(*) FILTER (WHERE in_left AND NOT in_right),
+                       COUNT(*) FILTER (WHERE in_right AND NOT in_left)
+                FROM membership WHERE digest IS NOT NULL
+                """,
+                (baseline_job_id, candidate_job_id, baseline_job_id, candidate_job_id),
+            ).fetchone()
+        union = shared + left + right
+        return {
+            "baseline": baseline,
+            "candidate": candidate,
+            "delta": {
+                key: candidate[key] - value if value is not None and candidate[key] is not None else None
+                for key, value in baseline.items() if key != "job_id"
+            },
+            "overlap": {
+                "shared": shared, "baseline_only": left, "candidate_only": right,
+                "jaccard": shared / union if union else None,
+            },
+        }
 
     def get_job(self, job_id: str) -> dict[str, Any] | None:
         with self.connection() as conn:
