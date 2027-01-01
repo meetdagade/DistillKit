@@ -7,4 +7,8 @@ prune colab_*
 prune Meet
 prune .venv*
 prune tests
+prune q1_emse_submission
+prune experiments_v2
+prune baseline_20261225
 global-exclude *.zip *.db *.sqlite*
+global-exclude *SEALED_KEY*.csv

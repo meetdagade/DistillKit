@@ -411,7 +411,13 @@ def create_mcp_server(settings: AppSettings | None = None) -> FastMCP:
     @mcp.resource("distillkit://jobs/{job_id}/dataset")
     async def resource_job_dataset(job_id: str) -> str:
         total = engine.db.count_records(job_id)
-        sample = list(itertools.islice(engine.db.iter_records(job_id), 100))
+        sample = []
+        for row in itertools.islice(engine.db.iter_records(job_id), 100):
+            sanitized = {
+                k: (v.hex() if isinstance(v, (bytes, bytearray)) else v)
+                for k, v in row.items()
+            }
+            sample.append(sanitized)
         return json.dumps({"job_id": job_id, "record_count": total, "records": sample}, indent=2)
 
     # ---------------- MCP Prompts ----------------

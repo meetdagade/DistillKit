@@ -15,6 +15,7 @@ from distillkit.core.exceptions import (
     ConfigurationError,
     ModelGenerationError,
     ProviderConnectionError,
+    SecurityError,
 )
 from distillkit.core.models import ModelInfo
 from distillkit.providers.base import BaseModelProvider, ProviderResult
@@ -157,11 +158,21 @@ class CustomHTTPProvider(BaseModelProvider):
             start = time.perf_counter()
             try:
                 async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(self.config.timeout_seconds, connect=10.0)
+                    timeout=httpx.Timeout(self.config.timeout_seconds, connect=10.0),
+                    follow_redirects=False,
                 ) as client:
                     resp = await client.request(
                         method, self.endpoint, headers=headers, json=payload
                     )
+                    if resp.status_code in (301, 302, 303, 307, 308):
+                        location = resp.headers.get("Location", "")
+                        if not self.allow_private_network:
+                            raise SecurityError(
+                                f"Automatic redirect blocked by SSRF policy (HTTP {resp.status_code} -> {location!r})."
+                            )
+                        raise ModelGenerationError(
+                            f"Custom HTTP endpoint returned unsupported redirect (HTTP {resp.status_code})."
+                        )
                     if resp.status_code in (401, 403):
                         raise ProviderConnectionError(
                             f"Custom HTTP authentication failed (HTTP {resp.status_code})."
@@ -175,7 +186,7 @@ class CustomHTTPProvider(BaseModelProvider):
                     provider=self.name,
                     duration_seconds=time.perf_counter() - start,
                 )
-            except ProviderConnectionError:
+            except (ProviderConnectionError, SecurityError):
                 raise
             except (httpx.HTTPError, ValueError) as exc:
                 last_exc = exc
