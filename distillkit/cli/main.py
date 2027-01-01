@@ -21,10 +21,12 @@ from distillkit.core.config import (
     ProviderConfig,
 )
 from distillkit.core.engine import BatchExecutionEngine
+from distillkit.core.exceptions import DatasetStorageError
 from distillkit.core.models import JobStatus, OutputFormat, QuestionType
 from distillkit.core.source_grounding import iter_source_chunks
 from distillkit.providers import ModelRegistry
 from distillkit.storage.database import Database
+from distillkit.storage.exporter import verify_export_checksums
 
 DEFAULT_SECONDS_PER_QUESTION = 10.64
 DEFAULT_BYTES_PER_RECORD = 2017
@@ -466,6 +468,17 @@ def export(
     engine = BatchExecutionEngine(settings)
     final_dir = engine.export_job(job_id)
     console.print(f"[green]Exported dataset to {final_dir}[/green]")
+
+
+@app.command()
+def verify_export(final_dir: Path) -> None:
+    """Verify the JSONL shards in an exported final_dataset directory."""
+    try:
+        count = verify_export_checksums(final_dir)
+    except DatasetStorageError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"Verified {count} JSONL {'shard' if count == 1 else 'shards'}.")
 
 
 @app.command()
