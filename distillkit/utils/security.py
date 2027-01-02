@@ -108,13 +108,11 @@ def validate_http_url(
                 continue
 
         for ip_obj in ip_candidates:
-            if (
-                ip_obj.is_private
-                or ip_obj.is_loopback
-                or ip_obj.is_link_local
-                or ip_obj.is_reserved
-                or ip_obj.is_multicast
-            ):
+            # Judge ::ffff:a.b.c.d by the IPv4 address it reaches.
+            target = getattr(ip_obj, "ipv4_mapped", None) or ip_obj
+            # is_global also rejects the shared range 100.64.0.0/10, which is_private
+            # does not cover and which holds a cloud metadata service (100.100.100.200).
+            if not target.is_global or target.is_reserved or target.is_multicast:
                 raise SecurityError(
                     f"Access to private/internal network address {ip_obj} is blocked by policy."
                 )
