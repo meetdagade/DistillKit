@@ -12,6 +12,10 @@ from distillkit.core.exceptions import SecurityError
 
 _SECRET_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE), r"\1[REDACTED]"),
+    # AWS access key IDs (long-term AKIA, temporary ASIA)
+    (re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])"), "[REDACTED]"),
+    # GitHub tokens: classic (ghp_, gho_, ghu_, ghs_, ghr_) and fine-grained (github_pat_)
+    (re.compile(r"(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})"), "[REDACTED]"),
     (re.compile(r"(sk-or-[A-Za-z0-9_-]{12,})"), "[REDACTED]"),
     (re.compile(r"(nvapi-[A-Za-z0-9_-]{12,})"), "[REDACTED]"),
     (re.compile(r"(sk-[A-Za-z0-9_-]{12,})"), "[REDACTED]"),
