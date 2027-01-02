@@ -368,6 +368,14 @@ def create_mcp_server(settings: AppSettings | None = None) -> FastMCP:
         except Exception as exc:
             return {"error": str(exc), "job_id": job_id}
 
+    @mcp.tool()
+    async def distillkit_diff_jobs(baseline_job_id: str, candidate_job_id: str) -> dict[str, Any]:
+        """Compare completion, duplicate rejection and normalized question overlap (candidate minus baseline)."""
+        try:
+            return await asyncio.to_thread(engine.db.diff_jobs, baseline_job_id, candidate_job_id)
+        except Exception as exc:
+            return {"error": str(exc)}
+
     # ---------------- MCP Resources (Read-Only) ----------------
 
     @mcp.resource("distillkit://models")
