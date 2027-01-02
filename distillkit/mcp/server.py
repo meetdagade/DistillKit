@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
+from pydantic import NonNegativeFloat, NonNegativeInt, PositiveInt
 
 from distillkit.core.config import (
     DEFAULT_SETS_PER_BATCH,
@@ -129,6 +131,37 @@ def create_mcp_server(settings: AppSettings | None = None) -> FastMCP:
         return {"providers": statuses}
 
     # ---------------- Configuration & Preview Tools ----------------
+
+    @mcp.tool()
+    async def distillkit_estimate_cost(
+        chunk_count: NonNegativeInt,
+        pairs_per_chunk: PositiveInt,
+        input_tokens_per_pair: NonNegativeInt,
+        output_tokens_per_pair: NonNegativeInt,
+        input_usd_per_million: NonNegativeFloat,
+        output_usd_per_million: NonNegativeFloat,
+        chunks_per_batch: PositiveInt = DEFAULT_SETS_PER_BATCH,
+    ) -> dict[str, Any]:
+        """Estimate batches, tokens and USD from per-pair averages without calling a model.
+
+        Count one set per chunk. Include prompt overhead in the input token estimate.
+        Prices are USD per million tokens. Retries are excluded.
+        """
+        pairs = chunk_count * pairs_per_chunk
+        input_tokens = pairs * input_tokens_per_pair
+        output_tokens = pairs * output_tokens_per_pair
+        cost = (
+            input_tokens * Decimal(str(input_usd_per_million))
+            + output_tokens * Decimal(str(output_usd_per_million))
+        ) / 1_000_000
+        return {
+            "total_batches": (chunk_count + chunks_per_batch - 1) // chunks_per_batch,
+            "total_pairs": pairs,
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "total_tokens": input_tokens + output_tokens,
+            "estimated_cost_usd": float(cost),
+        }
 
     @mcp.tool()
     async def preview_dataset(

@@ -21,10 +21,12 @@ from distillkit.core.config import (
     ProviderConfig,
 )
 from distillkit.core.engine import BatchExecutionEngine
+from distillkit.core.exceptions import DatasetStorageError
 from distillkit.core.models import JobStatus, OutputFormat, QuestionType
 from distillkit.core.source_grounding import iter_source_chunks
 from distillkit.providers import ModelRegistry
 from distillkit.storage.database import Database
+from distillkit.storage.exporter import verify_export_checksums
 
 DEFAULT_SECONDS_PER_QUESTION = 10.64
 DEFAULT_BYTES_PER_RECORD = 2017
@@ -198,12 +200,19 @@ def providers() -> None:
 @app.command()
 def models(
     provider: str = typer.Option("ollama", help="Provider name (ollama, openai_compatible, gemini, huggingface)."),
+    preset: str | None = typer.Option(None, help="Use lm_studio with the openai_compatible provider."),
 ) -> None:
     """List available models from a provider."""
+    if preset is not None and (provider != "openai_compatible" or preset != "lm_studio"):
+        raise typer.BadParameter("Use --provider openai_compatible --preset lm_studio.")
     settings = AppSettings()
     reg = ModelRegistry(settings)
     try:
-        found = asyncio.run(reg.discover_models(provider))
+        if preset:
+            config = ProviderConfig(name=provider, preset="lm_studio")
+            found = asyncio.run(reg.get_provider(provider, config).list_models())
+        else:
+            found = asyncio.run(reg.discover_models(provider))
     except Exception as exc:
         console.print(f"[red]Error discovering models from {provider}:[/red] {exc}")
         raise typer.Exit(code=1) from exc
@@ -466,6 +475,17 @@ def export(
     engine = BatchExecutionEngine(settings)
     final_dir = engine.export_job(job_id)
     console.print(f"[green]Exported dataset to {final_dir}[/green]")
+
+
+@app.command()
+def verify_export(final_dir: Path) -> None:
+    """Verify the JSONL shards in an exported final_dataset directory."""
+    try:
+        count = verify_export_checksums(final_dir)
+    except DatasetStorageError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"Verified {count} JSONL {'shard' if count == 1 else 'shards'}.")
 
 
 @app.command()

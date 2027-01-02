@@ -55,6 +55,8 @@ def safe_resolve_path(base_dir: Path, *parts: str) -> Path:
     base = base_dir.resolve()
     target = base
     for part in parts:
+        if "\x00" in part:
+            raise SecurityError(f"Null byte in path segment: {part!r}")
         cleaned = part.strip().replace("\\", "/")
         if ".." in cleaned.split("/"):
             raise SecurityError(f"Path traversal detected in segment: {part!r}")

@@ -25,6 +25,31 @@ def _tool_result_text(result: object) -> str:
     return text
 
 
+async def test_estimate_cost_without_creating_a_job(tmp_path: Path) -> None:
+    settings = AppSettings(data_dir=tmp_path / "data", output_directory=tmp_path / "output")
+    server = create_mcp_server(settings)
+    params = {
+        "chunk_count": 11,
+        "pairs_per_chunk": 2,
+        "input_tokens_per_pair": 1000,
+        "output_tokens_per_pair": 250,
+        "input_usd_per_million": 1.25,
+        "output_usd_per_million": 4,
+    }
+    result = await server.call_tool("distillkit_estimate_cost", params)
+    assert json.loads(_tool_result_text(result)) == {
+        "total_batches": 2,
+        "total_pairs": 22,
+        "input_tokens": 22000,
+        "output_tokens": 5500,
+        "total_tokens": 27500,
+        "estimated_cost_usd": 0.0495,
+    }
+    params["chunk_count"] = 0
+    empty = await server.call_tool("distillkit_estimate_cost", params)
+    assert all(value == 0 for value in json.loads(_tool_result_text(empty)).values())
+
+
 async def test_mcp_server_tools_resources_and_prompts(tmp_path: Path) -> None:
     settings = AppSettings(
         data_dir=tmp_path / ".distillkit",
